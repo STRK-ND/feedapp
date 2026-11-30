@@ -13,10 +13,12 @@ Windows, or web builds.
 The Google Play listing art is produced from `logo.png` by
 `python3 tool/generate_brand_assets.py` (see `docs/releasing.md`).
 
-## End-to-end tests
+## Tests
 
-The Android app's device tests live in [`e2e/`](e2e/) and run on the e2e
-mobile engine (see [`docs/testing/mobile-e2e.md`](docs/testing/mobile-e2e.md)).
+Unit tests run with `flutter test`; the worker's suite with
+`cd workers && npm test`. The worker's HTTP contract is verified offline by
+`tool/api-contract.sh` against `workers/dev-server.mjs`
+(see [`docs/testing/worker-contract.md`](docs/testing/worker-contract.md)).
 
 ## License
 

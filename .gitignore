@@ -85,11 +85,5 @@ openspec/
 _build.txt
 _curate_ss.png
 _ss*.png
-
-# --- Android device e2e suite (e2e/ + @e2e-dev/mobile) ----------------------
-# The suite installs a build, records traces and screenshots on failures.
-e2e/node_modules/
-e2e/.e2e/
-e2e/e2e.local.config.ts
 cc*.json
 build*.json

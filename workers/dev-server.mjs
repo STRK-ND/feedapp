@@ -1,5 +1,5 @@
 // Serves the real worker over local HTTP so its contract can be exercised
-// with curl (and by e2e) without wrangler, a Cloudflare account, or network.
+// with curl without wrangler, a Cloudflare account, or network.
 //
 //   node workers/dev-server.mjs [--port 8787] [--api-secret s] [--admin-secret a]
 //
