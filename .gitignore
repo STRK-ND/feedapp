@@ -87,3 +87,6 @@ _curate_ss.png
 _ss*.png
 cc*.json
 build*.json
+
+# Internal security audit report (kept locally, not published)
+burp-audite.md

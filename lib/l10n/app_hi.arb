@@ -35,6 +35,7 @@
   "opmlNoUrlsFound": "OPML फ़ाइल में कोई फ़ीड URL नहीं मिला",
   "opmlNoMatches": "{count} फ़ीड URL मिले, पर कोई Curated Feeds स्रोत से नहीं मिलता। केवल Curated Feeds स्रोत समर्थित हैं।",
   "opmlImported": "{count} स्रोत आयात किए गए",
+  "opmlSkippedInvalid": "{count} अमान्य फ़ीड URL छोड़े गए",
   "opmlImportFailed": "यह फ़ाइल आयात नहीं हो सकी। कृपया मान्य OPML एक्सपोर्ट चुनें।",
   "opmlNothingToExport": "निर्यात करने के लिए कुछ नहीं — पहले किसी स्रोत की सदस्यता लें",
   "opmlExportFailed": "सदस्यताएँ निर्यात नहीं हो सकीं।",

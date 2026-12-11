@@ -37,11 +37,11 @@ void main() {
 
     test('custom source ids survive the unknown-id filter', () async {
       final service = SettingsService();
-      final customs = await service.addCustomSource(
+      final result = await service.addCustomSource(
         'My Blog',
         'https://blog.example/feed.xml',
       );
-      final id = customs.single.id;
+      final id = result.sources.single.id;
 
       // A subscribed set containing a custom id must not be pruned.
       await service.setSubscribedSourceIds({'verge', id});
@@ -103,15 +103,16 @@ void main() {
 
     test('add persists and derives host as name when name empty', () async {
       final service = SettingsService();
-      final customs = await service.addCustomSource(
+      final result = await service.addCustomSource(
         '',
         'https://feeds.example.com/rss.xml',
       );
 
-      expect(customs.length, 1);
-      expect(customs.single.name, 'feeds.example.com');
-      expect(customs.single.url, 'https://feeds.example.com/rss.xml');
-      expect(customs.single.id, startsWith('custom-'));
+      expect(result.added, isTrue);
+      expect(result.sources.length, 1);
+      expect(result.sources.single.name, 'feeds.example.com');
+      expect(result.sources.single.url, 'https://feeds.example.com/rss.xml');
+      expect(result.sources.single.id, startsWith('custom-'));
     });
 
     test('adding the same URL twice is a no-op', () async {
@@ -121,16 +122,15 @@ void main() {
         'B',
         'https://X.example/feed',
       );
-      expect(again.length, 1);
+      expect(again.added, isFalse, reason: 'URL dedupe is case-insensitive');
+      expect(again.rejectedUrl, isFalse);
+      expect(again.sources.length, 1);
     });
 
     test('remove deletes the source and unsubscribes it', () async {
       final service = SettingsService();
-      final customs = await service.addCustomSource(
-        'Rm',
-        'https://r.example/f',
-      );
-      final id = customs.single.id;
+      final result = await service.addCustomSource('Rm', 'https://r.example/f');
+      final id = result.sources.single.id;
       await service.setSubscribedSourceIds({'verge', id});
 
       await service.removeCustomSource(id);
@@ -199,6 +199,46 @@ void main() {
 
       expect(await service.getMutedTerms(), equals(['crypto']));
       expect(await service.getIsPro(), isFalse);
+    });
+  });
+  group('addCustomSource URL validation (source-import spec)', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('a non-web scheme URL is rejected and not stored', () async {
+      final service = SettingsService();
+      final result = await service.addCustomSource('Bad', 'file:///etc/hosts');
+      expect(result.rejectedUrl, isTrue);
+      expect(result.added, isFalse);
+      expect(result.sources, isEmpty);
+    });
+
+    test('a hostless URL is rejected', () async {
+      final service = SettingsService();
+      final result = await service.addCustomSource('Bad', 'https://');
+      expect(result.rejectedUrl, isTrue);
+      expect(result.sources, isEmpty);
+    });
+
+    test('http and https URLs are accepted', () async {
+      final service = SettingsService();
+      final http = await service.addCustomSource('A', 'http://a.example/f');
+      final https = await service.addCustomSource('B', 'https://b.example/f');
+      expect(http.added, isTrue);
+      expect(https.added, isTrue);
+      expect(https.sources.length, 2);
+    });
+
+    test('mixed import keeps only the valid entries', () async {
+      final service = SettingsService();
+      final ok = await service.addCustomSource('Ok', 'https://ok.example/f');
+      final bad = await service.addCustomSource('Bad', 'javascript:alert(1)');
+      expect(ok.added, isTrue);
+      expect(bad.rejectedUrl, isTrue);
+      final stored = await service.getCustomSources();
+      expect(stored.length, 1);
+      expect(stored.single.url, 'https://ok.example/f');
     });
   });
 }

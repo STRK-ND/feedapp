@@ -1129,3 +1129,129 @@ test('handleSummarize: model failures degrade to 502/503, never 500', async () =
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// Subscription row bounds (security audit finding: unbounded rows amplified
+// the fan-out's KV reads every announce cycle).
+// ---------------------------------------------------------------------------
+
+test('POST /subscribe clamps the worst legal input to a row far below the legacy-abuse scale', async () => {
+  const env = workerEnv();
+  // Maximum-length token + maximum lists: the worst row a caller can mint.
+  // It must be accepted (the 4096-char token contract predates this change)
+  // and bounded — versus the 25 MiB KV value ceiling an unclamped row had.
+  const res = await worker.fetch(
+    workerRequest('/subscribe', {
+      method: 'POST',
+      body: {
+        token: 'a'.repeat(4096),
+        topic: 'new-articles',
+        preferences: {
+          categories: Array.from({ length: 20 }, () => 'c'.repeat(64)),
+          mutedTerms: Array.from({ length: 50 }, () => 'm'.repeat(64)),
+        },
+      },
+      secret: 'test-secret',
+    }),
+    env,
+    noopCtx,
+  );
+  assert.equal(res.status, 200);
+  const raw = env.ARTICLES_KV._map.get('sub:' + 'a'.repeat(4096));
+  assert.ok(raw);
+  assert.ok(raw.length <= 16 * 1024, `worst legal row must fit the backstop cap, was ${raw.length}`);
+});
+
+test('POST /subscribe stores a clamped, schema-shaped row for a well-formed call', async () => {
+  const env = workerEnv();
+  const res = await worker.fetch(
+    workerRequest('/subscribe', {
+      method: 'POST',
+      body: {
+        token: 'tok-wellformed-000001',
+        topic: 'x'.repeat(100),
+        preferences: {
+          newArticles: true,
+          categories: ['Tech', '  gaming ', 42, ''],
+          mutedTerms: Array.from({ length: 60 }, (_, i) => `term${i}`),
+        },
+        junk: { note: 'dropped' },
+      },
+      secret: 'test-secret',
+    }),
+    env,
+    noopCtx,
+  );
+  assert.equal(res.status, 200);
+  const raw = env.ARTICLES_KV._map.get('sub:tok-wellformed-000001');
+  assert.ok(raw);
+  assert.ok(raw.length <= 4096, 'row must fit the 4 KiB cap');
+  const row = JSON.parse(raw);
+  assert.equal(row.topic, 'x'.repeat(64), 'topic truncated to 64 chars');
+  assert.deepEqual(row.preferences.categories, ['tech', 'gaming'], 'categories normalized, junk dropped');
+  assert.equal(row.preferences.mutedTerms.length, 50, 'muted terms clamped to 50');
+  assert.equal(row.preferences.junk, undefined);
+  assert.ok(row.createdAt > 0);
+});
+
+test('fan-out skips a legacy oversized row and still processes well-formed rows', async () => {
+  // (the oversized row below serializes past the 4 KiB cap once FakeKV stringifies it)
+  const env = { ARTICLES_KV: new FakeKV({
+    // FakeKV serializes values itself; pass objects, not pre-built JSON.
+    'sub:t-legacy-big': { token: 't-legacy-big', topic: 'new-articles', preferences: { categories: ['y'.repeat(17000)] }, createdAt: 1 },
+    'sub:t-good': { token: 't-good', topic: 'new-articles', preferences: { categories: ['tech'] }, createdAt: 1 },
+  }) };
+  const tokens = await matchingTokens(env, ['Tech']);
+  assert.deepEqual(tokens, ['t-good'], 'oversized row skipped, well-formed row matched');
+});
+
+test('rowMatchesCategories matches lowercased stored categories against canonical announced categories', () => {
+  const row = { preferences: { categories: ['tech', 'gaming'] } };
+  assert.equal(rowMatchesCategories(row, new Set(['Tech'])), true);
+  assert.equal(rowMatchesCategories(row, new Set(['Sports'])), false);
+});
+
+// ---------------------------------------------------------------------------
+// Per-item parse isolation (feed-refresh spec): one malformed item must not
+// cost the source its remaining items for the cycle.
+// ---------------------------------------------------------------------------
+
+test('a malformed first item is skipped and later items still parse', () => {
+  const source = { id: 'verge', name: 'The Verge', category: 'Tech', color: '#fff', icon: 'x' };
+  // String.fromCodePoint(99999999999) throws RangeError inside strip().
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>T</title>
+  <item><title>Bad &#99999999999; entity</title><link>https://example.com/bad</link><description>x</description><pubDate>Mon, 27 Jul 2026 09:30:00 GMT</pubDate></item>
+  <item><title>Good article</title><link>https://example.com/good</link><description>y</description><pubDate>Tue, 28 Jul 2026 18:11:00 GMT</pubDate></item>
+</channel></rss>`;
+  const items = parseRss(xml, source);
+  assert.equal(items.length, 1, 'only the valid item survives');
+  assert.equal(items[0].title, 'Good article');
+});
+
+// ---------------------------------------------------------------------------
+// Cache policy (worker-response-policy spec): public reads carry the public
+// directive; mutating routes never do.
+// ---------------------------------------------------------------------------
+
+test('GET /articles is publicly cacheable; POST /subscribe is not', async () => {
+  const cached = [{ id: 'a1', title: 'One', pubDate: 3 }];
+  const env = workerEnv();
+  await env.ARTICLES_KV.put(ARTICLES_CACHE_KEY, JSON.stringify(cached));
+
+  const get = await worker.fetch(workerRequest('/articles'), env, noopCtx);
+  assert.equal(get.status, 200);
+  assert.equal(get.headers.get('Cache-Control'), 'public, max-age=60');
+
+  const sub = await worker.fetch(
+    workerRequest('/subscribe', { method: 'POST', body: { token: 'tok-cache-test-000001' }, secret: 'test-secret' }),
+    env,
+    noopCtx,
+  );
+  assert.equal(sub.status, 200);
+  assert.equal(
+    sub.headers.get('Cache-Control'),
+    null,
+    'mutating route must not carry a public cache directive',
+  );
+});

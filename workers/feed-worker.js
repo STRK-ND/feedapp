@@ -77,6 +77,10 @@ const EXTRACT_MATERIAL_RATIO = 1.5;
 // limit). Shed extracted bodies before the serialized cache gets near it.
 const CACHE_SOFT_LIMIT_BYTES = 20 * 1024 * 1024;
 const CORS_ALLOWED_ORIGIN = 'https://curated-feeds-worker.raj15400881.workers.dev';
+// Cache policy: only public GET responses carry a public directive.
+const PUBLIC_READ_CACHE = 'public, max-age=60';
+// Per-user response bodies (summaries) must never sit in a shared cache.
+const NO_STORE_CACHE = 'private, no-store';
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -92,7 +96,7 @@ export default {
 
     try {
       if (url.pathname === '/health') {
-        return json({ ok: true, ts: Date.now() });
+        return json({ ok: true, ts: Date.now() }, 200, { cache: PUBLIC_READ_CACHE });
       }
       if (url.pathname === '/sources' && request.method === 'GET') {
         const srcIp = request.headers.get('CF-Connecting-IP') ?? 'local';
@@ -106,7 +110,7 @@ export default {
         if (request.headers.get('If-None-Match') === etag) {
           return cors(new Response(null, { status: 304, headers: { ETag: etag } }));
         }
-        return json({ sources: sourceList }, 200, { etag });
+        return json({ sources: sourceList }, 200, { etag, cache: PUBLIC_READ_CACHE });
       }
       if (url.pathname === '/sources' && request.method === 'PUT') {
         if (!(await isAuthorized(request, env, 'admin'))) {
@@ -299,7 +303,7 @@ async function handleArticles(request, url, env) {
   const start = (page - 1) * pageSize;
   const items = sorted.slice(start, start + pageSize);
   const hasMore = start + pageSize < total;
-  return json({ items, total, hasMore });
+  return json({ items, total, hasMore }, 200, { cache: PUBLIC_READ_CACHE });
 }
 
 // Parse + clamp the query params /articles understands. Kept pure so
@@ -395,6 +399,51 @@ async function handleForceRefresh(ctx, env) {
   return json({ items: articles.slice(0, 50), total: articles.length, refreshed: true });
 }
 
+// Subscription row contract (security audit finding: unbounded rows were
+// re-read in full by the fan-out every announce cycle). Only the fields
+// matchingTokens/rowMatchesCategories/rowClearsMutes consume are kept, each
+// clamped like parseArticleParams clamps its inputs; anything else in the
+// request body is dropped. The hard cap sits above the worst legal clamped
+// row (~9 KiB: 4096-char token + topic + 20 categories + 50 muted terms) as
+// a backstop against future schema drift — it is not the primary bound.
+const SUB_ROW_MAX_BYTES = 16 * 1024;
+const SUB_TOPIC_MAX_CHARS = 64;
+const SUB_CATEGORIES_MAX = 20;
+const SUB_MUTED_TERMS_MAX = 50;
+const SUB_TERM_MAX_CHARS = 64;
+
+function buildSubRow(token, body) {
+  const prefs = body?.preferences && typeof body.preferences === 'object' ? body.preferences : {};
+  const newArticles = prefs.newArticles !== false; // default on, matches rowMatchesCategories
+  // Categories are lowercased here AND in rowMatchesCategories (both sides),
+  // so the existing case-sensitive comparison keeps its semantics while the
+  // stored form is normalized.
+  const categories = Array.isArray(prefs.categories)
+    ? prefs.categories
+        .filter((c) => typeof c === 'string')
+        .map((c) => c.trim().toLowerCase().slice(0, SUB_TERM_MAX_CHARS))
+        .filter(Boolean)
+        .slice(0, SUB_CATEGORIES_MAX)
+    : [];
+  const mutedTerms = Array.isArray(prefs.mutedTerms)
+    ? prefs.mutedTerms
+        .filter((t) => typeof t === 'string')
+        .map((t) => t.trim().toLowerCase().slice(0, SUB_TERM_MAX_CHARS))
+        .filter(Boolean)
+        .slice(0, SUB_MUTED_TERMS_MAX)
+    : [];
+  const topic =
+    typeof body.topic === 'string' && body.topic.trim()
+      ? body.topic.trim().slice(0, SUB_TOPIC_MAX_CHARS)
+      : 'new-articles';
+  return JSON.stringify({
+    token,
+    topic,
+    preferences: { newArticles, categories, mutedTerms },
+    createdAt: Date.now(),
+  });
+}
+
 async function handleSubscribe(request, env) {
   let body;
   try {
@@ -406,7 +455,13 @@ async function handleSubscribe(request, env) {
   if (typeof token !== 'string' || token.length < 10 || token.length > 4096) {
     return json({ error: 'missing_token' }, 400);
   }
-  const prefs = body?.preferences && typeof body.preferences === 'object' ? body.preferences : {};
+  const row = buildSubRow(token, body);
+  // Reject oversized rows BEFORE the KV put: a well-formed row is a few
+  // hundred bytes, so 4 KiB means hostile or broken input, not a real
+  // subscription.
+  if (row.length > SUB_ROW_MAX_BYTES) {
+    return json({ error: 'row_too_large' }, 413);
+  }
 
   const subIp = request.headers.get('CF-Connecting-IP') ?? 'local';
   // M-2: key on the CALLER, not the token. Previously keyed
@@ -419,12 +474,7 @@ async function handleSubscribe(request, env) {
   }
 
   // Store the subscription. 90-day rolling TTL; refreshed on each app launch.
-  await env.ARTICLES_KV.put(`sub:${token}`, JSON.stringify({
-    token,
-    topic: body.topic || 'new-articles',
-    preferences: prefs,
-    createdAt: Date.now(),
-  }), { expirationTtl: 90 * 24 * 3600 });
+  await env.ARTICLES_KV.put(`sub:${token}`, row, { expirationTtl: 90 * 24 * 3600 });
 
   // Push delivery is per-token (announceNewArticles reads the sub:* rows), so
   // no topic registration is needed — the stored row is enough.
@@ -646,14 +696,23 @@ function extractRssItems(xml, source) {
   const itemRe = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
   let m;
   while ((m = itemRe.exec(xml)) !== null && items.length < 50) {
-    const article = buildArticle(m[1], source, {
-      titleTag: 'title',
-      linkTag: 'link',
-      descTag: 'description',
-      pubDateTag: 'pubDate',
-      authorTag: 'author',
-      fullContentTag: 'content:encoded',
-    });
+    let article;
+    try {
+      article = buildArticle(m[1], source, {
+        titleTag: 'title',
+        linkTag: 'link',
+        descTag: 'description',
+        pubDateTag: 'pubDate',
+        authorTag: 'author',
+        fullContentTag: 'content:encoded',
+      });
+    } catch (e) {
+      // One malformed item (e.g. an out-of-range numeric entity that makes
+      // String.fromCodePoint throw) must not cost the source its remaining
+      // items for this cycle.
+      console.warn('item_build_failed', { source: source.id, index: items.length, error: String(e) });
+      continue;
+    }
     if (article) items.push(article);
   }
   return items;
@@ -667,15 +726,21 @@ function extractAtomEntries(xml, source) {
     const body = m[1];
     const linkMatch = body.match(/<link\b[^>]*href="([^"]+)"/i);
     const link = linkMatch ? linkMatch[1] : strip(extractTag(body, 'id'));
-    const article = buildArticle(body, source, {
-      titleTag: 'title',
-      linkTag: null,
-      linkOverride: link,
-      descTag: 'summary',
-      pubDateTag: 'published',
-      authorTag: 'name',
-      fullContentTag: 'content',
-    });
+    let article;
+    try {
+      article = buildArticle(body, source, {
+        titleTag: 'title',
+        linkTag: null,
+        linkOverride: link,
+        descTag: 'summary',
+        pubDateTag: 'published',
+        authorTag: 'name',
+        fullContentTag: 'content',
+      });
+    } catch (e) {
+      console.warn('item_build_failed', { source: source.id, index: items.length, error: String(e) });
+      continue;
+    }
     if (article) items.push(article);
   }
   return items;
@@ -920,7 +985,7 @@ async function handleSummarize(request, env) {
       console.warn('summarize_empty_response', { uid });
       return json({ error: 'summarize_failed' }, 502);
     }
-    return json({ summary, remaining });
+    return json({ summary, remaining }, 200, { cache: NO_STORE_CACHE });
   } catch (e) {
     console.error('summarize_model_failed', { error: String(e) });
     return json({ error: 'summarize_failed' }, 502);
@@ -1148,7 +1213,17 @@ async function matchingTokens(env, categories, freshArticles = []) {
     const page = await env.ARTICLES_KV.list({ prefix: 'sub:', cursor });
     for (const { name } of page.keys) {
       if (tokens.length >= MAX_SCAN) return tokens;
-      const row = await env.ARTICLES_KV.get(name, 'json');
+      // Read as text and skip oversized rows BEFORE parsing: a legacy or
+      // hostile row can be megabytes, and the fan-out only needs the small
+      // clamped fields. Skipping bounds the worst-case read per row.
+      const raw = await env.ARTICLES_KV.get(name);
+      if (raw === null || raw.length > SUB_ROW_MAX_BYTES) continue;
+      let row;
+      try {
+        row = JSON.parse(raw);
+      } catch {
+        continue;
+      }
       if (!row || typeof row.token !== 'string') continue;
       if (!rowMatchesCategories(row, catSet)) continue;
       if (!rowClearsMutes(row, freshArticles)) continue;
@@ -1160,12 +1235,17 @@ async function matchingTokens(env, categories, freshArticles = []) {
 }
 
 // Pure predicate so the per-category contract is unit-testable.
+// Categories are compared lowercased on both sides: buildSubRow stores them
+// normalized, and announced source categories arrive in their canonical case.
 function rowMatchesCategories(row, catSet) {
   const prefs = row.preferences || {};
   if (prefs.newArticles === false) return false;
   if (Array.isArray(prefs.categories) && prefs.categories.length > 0) {
     if (catSet.size === 0) return true; // nothing to narrow by → announce
-    return prefs.categories.some(c => catSet.has(c));
+    // Both sides lowercase: buildSubRow stores categories normalized, and
+    // announced source categories arrive in their canonical case.
+    const lowered = new Set([...catSet].map((c) => String(c).toLowerCase()));
+    return prefs.categories.some(c => lowered.has(String(c).toLowerCase()));
   }
   return true;
 }
@@ -1367,11 +1447,16 @@ function stableId(sourceId, link) {
   return `${sourceId}-${(h >>> 0).toString(36)}`;
 }
 
-function json(body, status = 200, { etag } = {}) {
-  return cors(new Response(JSON.stringify(body), {
+function json(body, status = 200, { etag, cache } = {}) {
+  const r = cors(new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   }), { etag });
+  // Cache policy lives at the call site, where the route class is known:
+  // only PUBLIC READ responses may carry a public directive. Mutating
+  // routes' bodies must never land in a shared cache.
+  if (cache) r.headers.set('Cache-Control', cache);
+  return r;
 }
 
 function cors(response, { etag } = {}) {
@@ -1389,10 +1474,9 @@ function cors(response, { etag } = {}) {
   // P-6: let clients and the edge revalidate instead of re-downloading.
   // The Dart client does no HTTP caching, so this is inert for the app
   // today and a free win for any future HTTP-cache-aware consumer.
-  // NOTE: keep max-age short and only ever set on public GET routes —
-  // never on /subscribe or /articles/refresh (a shared cache replaying
-  // authenticated responses would be a real bug).
-  r.headers.set('Cache-Control', 'public, max-age=60');
+  // NOTE: cache policy is applied by the json() caller, not here — only
+  // public GET routes carry a public directive (a shared cache replaying a
+  // mutating route's response would be a real bug).
   if (etag) r.headers.set('ETag', etag);
   return r;
 }

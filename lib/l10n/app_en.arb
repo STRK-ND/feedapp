@@ -42,6 +42,8 @@
   "@opmlNoMatches": { "placeholders": { "count": { "type": "int" } } },
   "opmlImported": "Imported {count} source(s)",
   "@opmlImported": { "placeholders": { "count": { "type": "int" } } },
+  "opmlSkippedInvalid": "Skipped {count} invalid feed URL(s)",
+  "@opmlSkippedInvalid": { "placeholders": { "count": { "type": "int" } } },
   "opmlImportFailed": "Couldn't import that file. Make sure it's a valid OPML export.",
   "opmlNothingToExport": "Nothing to export — subscribe to a source first",
   "opmlExportFailed": "Couldn't export subscriptions.",

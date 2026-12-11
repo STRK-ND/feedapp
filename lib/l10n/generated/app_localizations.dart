@@ -278,6 +278,12 @@ abstract class AppLocalizations {
   /// **'Imported {count} source(s)'**
   String opmlImported(int count);
 
+  /// No description provided for @opmlSkippedInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped {count} invalid feed URL(s)'**
+  String opmlSkippedInvalid(int count);
+
   /// No description provided for @opmlImportFailed.
   ///
   /// In en, this message translates to:

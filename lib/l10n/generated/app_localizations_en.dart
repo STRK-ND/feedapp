@@ -114,6 +114,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String opmlSkippedInvalid(int count) {
+    return 'Skipped $count invalid feed URL(s)';
+  }
+
+  @override
   String get opmlImportFailed =>
       'Couldn\'t import that file. Make sure it\'s a valid OPML export.';
 
@@ -303,9 +308,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String bodySearchLockedTitle(int count) {
-    return count == 1
-        ? '1 match in article bodies'
-        : '$count matches in article bodies';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count matches',
+      one: '$count match',
+    );
+    return '$_temp0 in article bodies';
   }
 
   @override

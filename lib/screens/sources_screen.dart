@@ -187,8 +187,19 @@ class _SourcesScreenState extends State<SourcesScreen> {
               return;
             }
             final settings = getIt<SettingsService>();
-            await settings.addCustomSource(nameController.text, url);
-            final customs = await settings.getCustomSources();
+            final result = await settings.addCustomSource(
+              nameController.text,
+              url,
+            );
+            if (result.rejectedUrl) {
+              // The service gate is authoritative; the sheet's own check
+              // above should have caught this, but never proceed silently.
+              setSheetState(
+                () => errorText = AppLocalizations.of(ctx).invalidUrlError,
+              );
+              return;
+            }
+            final customs = result.sources;
             final created = customs.firstWhere(
               (s) => s.url.toLowerCase() == url.toLowerCase(),
               orElse: () => customs.last,
@@ -519,6 +530,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
 
       final toSubscribe = <String>{};
       int newCustomCount = 0;
+      int skippedInvalid = 0;
 
       for (final entry in entries) {
         final lower = entry.url.toLowerCase();
@@ -527,9 +539,15 @@ class _SourcesScreenState extends State<SourcesScreen> {
         } else if (existingCustomUrls.containsKey(lower)) {
           toSubscribe.add(existingCustomUrls[lower]!);
         } else {
-          // Non-canonical feed — import as custom source so user feeds are kept.
-          await settings.addCustomSource(entry.title, entry.url);
-          newCustomCount++;
+          // Non-canonical feed — import as custom source so user feeds are
+          // kept. Non-web scheme URLs are rejected by the service gate and
+          // counted so the user sees exactly what was skipped.
+          final result = await settings.addCustomSource(entry.title, entry.url);
+          if (result.rejectedUrl) {
+            skippedInvalid++;
+          } else if (result.added) {
+            newCustomCount++;
+          }
         }
       }
 
@@ -560,9 +578,13 @@ class _SourcesScreenState extends State<SourcesScreen> {
       await _load();
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.opmlImported(toSubscribe.length))),
-      );
+      final message = skippedInvalid > 0
+          ? '${l10n.opmlImported(toSubscribe.length)}'
+                ' · ${l10n.opmlSkippedInvalid(skippedInvalid)}'
+          : l10n.opmlImported(toSubscribe.length);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     } catch (e) {
       // Log the raw error; show only a generic message — exception text can
       // leak paths/internal details and reads as noise to users.

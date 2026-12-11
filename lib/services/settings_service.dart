@@ -10,6 +10,24 @@ import 'rss_feed_service.dart';
 import 'sync_hooks.dart';
 
 /// App Settings Service - manages all app preferences using SharedPreferences
+/// Outcome of [addCustomSource].
+class CustomSourceAddResult {
+  /// Full updated custom-source list (unchanged when nothing was added).
+  final List<RssSource> sources;
+
+  /// True when a new source was stored.
+  final bool added;
+
+  /// True when the URL failed validation and was not stored.
+  final bool rejectedUrl;
+
+  const CustomSourceAddResult({
+    required this.sources,
+    required this.added,
+    required this.rejectedUrl,
+  });
+}
+
 class SettingsService {
   late SharedPreferences _prefs;
   Future<SharedPreferences>? _initFuture;
@@ -276,13 +294,37 @@ class SettingsService {
   /// deterministically with a suffix so re-running on a warm install
   /// produces the exact same ids (any counter based on list position alone
   /// would renumber sources when an unrelated one is removed).
-  Future<List<RssSource>> addCustomSource(String name, String url) async {
+  /// A feed URL must be http/https with a non-empty host. Enforced here —
+  /// the last shared decision point — so the manual add sheet, OPML import,
+  /// and any future caller inherit it (spec: source-import). The manual
+  /// sheet also pre-validates for inline feedback; this gate is the rule.
+  @visibleForTesting
+  static bool isValidFeedUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null &&
+        uri.hasScheme &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
+  Future<CustomSourceAddResult> addCustomSource(String name, String url) async {
     final current = await getCustomSources();
     final normalized = url.trim();
+    if (!isValidFeedUrl(normalized)) {
+      return CustomSourceAddResult(
+        sources: current,
+        added: false,
+        rejectedUrl: true,
+      );
+    }
     if (current.any(
       (s) => s.url.trim().toLowerCase() == normalized.toLowerCase(),
     )) {
-      return current;
+      return CustomSourceAddResult(
+        sources: current,
+        added: false,
+        rejectedUrl: false,
+      );
     }
     // First candidate is the bare 53-bit hash; on collision append a
     // deterministic salt round to the URL before re-hashing.
@@ -305,7 +347,11 @@ class SettingsService {
     );
     final next = [...current, source];
     await setCustomSources(next);
-    return next;
+    return CustomSourceAddResult(
+      sources: next,
+      added: true,
+      rejectedUrl: false,
+    );
   }
 
   /// Removes the custom source with [id] and unsubscribes it.

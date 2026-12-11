@@ -116,6 +116,11 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String opmlSkippedInvalid(int count) {
+    return '$count अमान्य फ़ीड URL छोड़े गए';
+  }
+
+  @override
   String get opmlImportFailed =>
       'यह फ़ाइल आयात नहीं हो सकी। कृपया मान्य OPML एक्सपोर्ट चुनें।';
 
@@ -286,14 +291,20 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String get dialogDone => 'पूर्ण';
+  String get dialogDone => 'Done';
 
   @override
   String get bodySearchBanner => 'लेख विषय-वस्तु में भी मेल';
 
   @override
   String bodySearchLockedTitle(int count) {
-    return 'लेख विषय-वस्तु में $count मेल';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count मेल',
+      one: '$count मेल',
+    );
+    return 'लेख विषय-वस्तु में $_temp0';
   }
 
   @override
