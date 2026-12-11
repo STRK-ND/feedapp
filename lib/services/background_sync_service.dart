@@ -103,6 +103,16 @@ Future<int> runBackgroundSync({
   return result.data?.length ?? 0;
 }
 
+/// Constraints for the periodic background refresh. Pure so the
+/// network/battery contract is unit-testable without the Workmanager
+/// platform channel: the task needs connectivity and must not run when the
+/// battery is critically low (a background refresh is deferrable work; the
+/// OS re-runs it once the constraint clears).
+Constraints backgroundSyncConstraints() => Constraints(
+  networkType: NetworkType.connected,
+  requiresBatteryNotLow: true,
+);
+
 /// Mirror the autoRefresh preference into an OS-level periodic job.
 /// Called on every launch and whenever the toggle changes; failures are
 /// logged and swallowed — background sync must never break launch or UI.
@@ -124,7 +134,7 @@ Future<void> scheduleBackgroundSync(SettingsService settings) async {
       kBackgroundSyncUniqueName,
       kBackgroundSyncTaskName,
       frequency: _clampFrequency(interval),
-      constraints: Constraints(networkType: NetworkType.connected),
+      constraints: backgroundSyncConstraints(),
       existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
       backoffPolicy: BackoffPolicy.exponential,
       backoffPolicyDelay: const Duration(minutes: 5),

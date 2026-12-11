@@ -11,12 +11,13 @@
 library;
 
 import 'package:flutter/material.dart';
+
 import '../models/article.dart';
 import '../utils/design_tokens.dart';
 import '../widgets/list_article_card.dart';
 import '../widgets/section_eyebrow.dart';
 
-class ContinuousFeedList extends StatelessWidget {
+class ContinuousFeedList extends StatefulWidget {
   final List<Article> articles;
   final void Function(int index) onTap;
   final double measure;
@@ -29,24 +30,44 @@ class ContinuousFeedList extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final groups = _groupByRecency(articles);
+  State<ContinuousFeedList> createState() => _ContinuousFeedListState();
+}
 
-    if (groups.isEmpty) {
+class _ContinuousFeedListState extends State<ContinuousFeedList> {
+  // Grouping depends only on the article list and the calendar day, so it is
+  // memoized on (list identity, day key) instead of being recomputed on every
+  // rebuild — the feed screen setStates frequently and the list can hold the
+  // full cache.
+  List<Article>? _lastArticles;
+  int _lastDayKey = -1;
+  List<_Item> _items = const [];
+
+  /// Test hook: how many times the grouping was (re)computed. A rebuild with
+  /// the same list instance and the same day must not recompute.
+  @visibleForTesting
+  int recomputes = 0;
+
+  static int _dayKey(DateTime now) =>
+      now.year * 10000 + now.month * 100 + now.day;
+
+  @override
+  Widget build(BuildContext context) {
+    final dayKey = _dayKey(DateTime.now());
+    if (!identical(_lastArticles, widget.articles) || dayKey != _lastDayKey) {
+      _lastArticles = widget.articles;
+      _lastDayKey = dayKey;
+      _items = _buildItems(_groupByRecency(widget.articles));
+      recomputes++;
+    }
+
+    if (_items.isEmpty) {
       return const SizedBox.shrink();
     }
 
     // Flat lazy item list: cards are constructed only for visible rows,
     // and each entry carries its global index so the tap callback needs
     // no per-card indexOf lookup.
-    final items = <_Item>[];
-    for (final g in groups) {
-      items.add(_Item.header(g));
-      for (final e in g.items) {
-        items.add(_Item.card(e));
-      }
-    }
-
+    final items = _items;
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(
         parent: BouncingScrollPhysics(),
@@ -67,12 +88,23 @@ class ContinuousFeedList extends StatelessWidget {
         return ListArticleCard(
           article: entry.article,
           index: entry.index,
-          measure: measure,
-          onTap: () => onTap(entry.index),
+          measure: widget.measure,
+          onTap: () => widget.onTap(entry.index),
         );
       },
     );
   }
+}
+
+List<_Item> _buildItems(List<_Section> groups) {
+  final items = <_Item>[];
+  for (final g in groups) {
+    items.add(_Item.header(g));
+    for (final e in g.items) {
+      items.add(_Item.card(e));
+    }
+  }
+  return items;
 }
 
 class _Section {

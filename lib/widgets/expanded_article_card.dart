@@ -52,29 +52,22 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
   /// True once the article has been marked read while open (R-4 gate:
   /// review prompt fires on reader close, and only after a read).
   bool _wasRead = false;
-  bool _isProUser = false;
+
+  /// Notifier reference for reads outside the build tree (dispose, event
+  /// handlers). Reader values themselves are NEVER mirrored here — the
+  /// notifier is the single source; build reads it select-scoped.
+  SettingsNotifier? _settings;
 
   // Listen mode. The service is a lazy singleton; this sheet drives its
   // state and stops playback on close.
   TtsService? _tts;
   TtsState _ttsState = TtsState.stopped;
 
-  // Reader preferences are now sourced from the SettingsNotifier (which
-  // is the single owner). Local copies are kept only as a brief in-
-  // frame cache so we don't `read` on every widget rebuild; the
-  // Consumer below triggers a rebuild on every notify.
-  ReaderTheme _readerTheme = ReaderTheme.defaultTheme;
-  double _fontSize = 16;
-  double _lineHeight = 1.6;
-  bool _widenMeasure = false;
-  bool _monoDatelines = true;
-  String _bodyFont = 'dm';
-
   @override
   void initState() {
     super.initState();
+    _settings = context.read<SettingsNotifier>();
     _initContent();
-    _loadPrefs();
     // The card opens already-marked-read from _onTapCard; treat any open
     // session as a completed read for the review-signal gate.
     _wasRead = widget.article.isRead;
@@ -145,7 +138,7 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
     // satisfaction signal. Gated to 90 days inside the service and never
     // fired for Pro users — payers get no nags, and Google caps the
     // prompt's real-world frequency anyway.
-    if (_wasRead && !_isProUser) {
+    if (_wasRead && !(_settings?.isPro ?? false)) {
       unawaited(AnalyticsService.maybeRequestReview());
     }
     _tts?.removeListener(_onTtsChanged);
@@ -181,7 +174,7 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
     return _summarizableBody.trim().length >= kSummaryMinBodyChars;
   }
 
-  Widget _buildSummarizeSection(ReaderPalette palette) {
+  Widget _buildSummarizeSection(ReaderPalette palette, String bodyFont) {
     if (_summary != null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,11 +212,9 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
                 const SizedBox(height: 8),
                 SelectableText(
                   _summary!,
-                  style: _bodyStyle().copyWith(
-                    fontSize: 14,
-                    color: palette.text,
-                    height: 1.5,
-                  ),
+                  style: _bodyStyle(
+                    bodyFont,
+                  ).copyWith(fontSize: 14, color: palette.text, height: 1.5),
                 ),
               ],
             ),
@@ -289,7 +280,7 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
     unawaited(AnalyticsService.logSummaryRequested(articleId: articleId));
 
     final service = getIt<SummarizeService>();
-    final isPro = _isProUser;
+    final isPro = _settings?.isPro ?? false;
 
     // Free users get a small monthly trial; past it, the demonstrated
     // intent routes to the paywall (R-1 pattern).
@@ -389,20 +380,6 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
     ).showSnackBar(SnackBar(content: Text(_l10n.noteSavedSnack)));
   }
 
-  Future<void> _loadPrefs() async {
-    final notifier = context.read<SettingsNotifier>();
-    if (!mounted) return;
-    setState(() {
-      _readerTheme = notifier.readerTheme;
-      _fontSize = notifier.fontSize;
-      _lineHeight = notifier.lineHeight;
-      _widenMeasure = notifier.widenMeasure;
-      _bodyFont = notifier.bodyFont;
-      _monoDatelines = notifier.monoDatelines;
-      _isProUser = notifier.isPro;
-    });
-  }
-
   Future<void> _persistTheme(ReaderTheme t) async {
     final notifier = context.read<SettingsNotifier>();
     if (isReaderThemeLocked(t, notifier.isPro)) {
@@ -427,27 +404,22 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
       return;
     }
     await notifier.setReaderTheme(t);
-    if (mounted) setState(() => _readerTheme = t);
   }
 
   Future<void> _persistFontSize(double v) async {
     await context.read<SettingsNotifier>().setFontSize(v);
-    if (mounted) setState(() => _fontSize = v);
   }
 
   Future<void> _persistLineHeight(double v) async {
     await context.read<SettingsNotifier>().setLineHeight(v);
-    if (mounted) setState(() => _lineHeight = v);
   }
 
   Future<void> _persistWiden(bool v) async {
     await context.read<SettingsNotifier>().setWidenMeasure(v);
-    if (mounted) setState(() => _widenMeasure = v);
   }
 
   Future<void> _persistBodyFont(String v) async {
     await context.read<SettingsNotifier>().setBodyFont(v);
-    if (mounted) setState(() => _bodyFont = v);
   }
 
   Future<void> _initContent() async {
@@ -525,9 +497,10 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
         width: double.infinity,
         fit: BoxFit.cover,
         cacheManager: AppCacheManager(),
-        // Decode cap mirrors card_stack.dart — full-resolution heroes
-        // cost tens of MB of bitmap memory each.
-        memCacheWidth: 800,
+        // Decode cap mirrors card_stack.dart and follows the user's
+        // data-saver setting — full-resolution heroes cost tens of MB of
+        // bitmap memory each.
+        memCacheWidth: context.read<SettingsNotifier>().imageMaxWidth,
         fadeInDuration: AppMotion.base,
         fadeOutDuration: AppMotion.base,
         placeholder: (context, url) =>
@@ -597,495 +570,490 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
     final sourceIcon = source?.icon ?? Icons.rss_feed_rounded;
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Consumer<SettingsNotifier>(
-      builder: (context, settings, _) {
-        final showImages = settings.showImages;
-        final imageMaxWidth = settings.imageMaxWidth.toDouble();
-        // Mirror from the notifier so any external change (from Settings)
-        // propagates live. The local setters above also call setX (which
-        // notifies) so the Consumer will rebuild after our own writes
-        // too — but using the notifier values directly avoids the
-        // single-frame lag.
-        _readerTheme = settings.readerTheme;
-        _fontSize = settings.fontSize;
-        _lineHeight = settings.lineHeight;
-        _widenMeasure = settings.widenMeasure;
-        _bodyFont = settings.bodyFont;
-        _monoDatelines = settings.monoDatelines;
-        _isProUser = settings.isPro;
+    // SettingsNotifier is the single source, read select-scoped: this sheet
+    // rebuilds only when a field it consumes changes, never on unrelated
+    // settings writes. Local interactions go through notifier.setX, which
+    // notifies and lands here.
+    final showImages = context.select<SettingsNotifier, bool>(
+      (s) => s.showImages,
+    );
+    final imageMaxWidth = context
+        .select<SettingsNotifier, int>((s) => s.imageMaxWidth)
+        .toDouble();
+    final readerTheme = context.select<SettingsNotifier, ReaderTheme>(
+      (s) => s.readerTheme,
+    );
+    final fontSize = context.select<SettingsNotifier, double>(
+      (s) => s.fontSize,
+    );
+    final lineHeight = context.select<SettingsNotifier, double>(
+      (s) => s.lineHeight,
+    );
+    final widenMeasure = context.select<SettingsNotifier, bool>(
+      (s) => s.widenMeasure,
+    );
+    final monoDatelines = context.select<SettingsNotifier, bool>(
+      (s) => s.monoDatelines,
+    );
+    final bodyFont = context.select<SettingsNotifier, String>(
+      (s) => s.bodyFont,
+    );
+    final isPro = context.select<SettingsNotifier, bool>((s) => s.isPro);
 
-        final palette = ReaderPalette.forTheme(
-          theme: _readerTheme,
-          appBrightness: Theme.of(context).brightness,
-        );
+    final palette = ReaderPalette.forTheme(
+      theme: readerTheme,
+      appBrightness: Theme.of(context).brightness,
+    );
 
-        Widget buildHeaderButton({
-          required IconData icon,
-          required VoidCallback onPressed,
-          required Color color,
-          required String label,
-        }) {
-          return Container(
-            margin: const EdgeInsets.only(left: 4),
-            child: Semantics(
-              button: true,
-              label: label,
-              child: IconButton(
-                onPressed: onPressed,
-                icon: Icon(icon, size: 20),
-                color: color,
-                padding: const EdgeInsets.all(12),
-                style: IconButton.styleFrom(
-                  backgroundColor: color.withValues(alpha: 0.08),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppRadius.button),
-                  ),
-                ),
+    Widget buildHeaderButton({
+      required IconData icon,
+      required VoidCallback onPressed,
+      required Color color,
+      required String label,
+    }) {
+      return Container(
+        margin: const EdgeInsets.only(left: 4),
+        child: Semantics(
+          button: true,
+          label: label,
+          child: IconButton(
+            onPressed: onPressed,
+            icon: Icon(icon, size: 20),
+            color: color,
+            padding: const EdgeInsets.all(12),
+            style: IconButton.styleFrom(
+              backgroundColor: color.withValues(alpha: 0.08),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.button),
               ),
             ),
-          );
-        }
+          ),
+        ),
+      );
+    }
 
-        return Dismissible(
-          direction: DismissDirection.vertical,
-          key: Key('article_modal_${widget.article.id}'),
-          onDismissed: (_) => widget.onClose(),
-          child: DraggableScrollableSheet(
-            initialChildSize: 1.0,
-            minChildSize: 0.5,
-            maxChildSize: 1.0,
-            builder: (context, scrollController) {
-              return Container(
-                decoration: BoxDecoration(
-                  color: palette.ground,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(24),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.10),
-                      blurRadius: 32,
-                      offset: const Offset(0, -16),
-                    ),
-                  ],
+    return Dismissible(
+      direction: DismissDirection.vertical,
+      key: Key('article_modal_${widget.article.id}'),
+      onDismissed: (_) => widget.onClose(),
+      child: DraggableScrollableSheet(
+        initialChildSize: 1.0,
+        minChildSize: 0.5,
+        maxChildSize: 1.0,
+        builder: (context, scrollController) {
+          return Container(
+            decoration: BoxDecoration(
+              color: palette.ground,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.10),
+                  blurRadius: 32,
+                  offset: const Offset(0, -16),
                 ),
-                child: Column(
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.only(top: 12, bottom: 8),
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: palette.rule,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 16,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: Container(
-                              decoration: AppCardStyles.chipDecoration(
-                                sourceColor,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    sourceIcon,
-                                    size: 14,
-                                    color: sourceColor,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      sourceName,
-                                      style: GoogleFonts.dmSans(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: sourceColor,
-                                        letterSpacing: 0.2,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+              ],
+            ),
+            child: Column(
+              children: [
+                Container(
+                  margin: const EdgeInsets.only(top: 12, bottom: 8),
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: palette.rule,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 16,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Container(
+                          decoration: AppCardStyles.chipDecoration(sourceColor),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
                           ),
-                          // Server-extracted full text (teaser feeds):
-                          // the reader is showing the whole article, not
-                          // the feed's teaser body. Matches the header
-                          // buttons' hardcoded-label style.
-                          if (widget.article.fullContent.isNotEmpty) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: palette.soft,
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.badge,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(sourceIcon, size: 14, color: sourceColor),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  sourceName,
+                                  style: GoogleFonts.dmSans(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: sourceColor,
+                                    letterSpacing: 0.2,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Server-extracted full text (teaser feeds):
+                      // the reader is showing the whole article, not
+                      // the feed's teaser body. Matches the header
+                      // buttons' hardcoded-label style.
+                      if (widget.article.fullContent.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.soft,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.badge,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.article_rounded,
+                                size: 14,
+                                color: palette.text,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Full text',
+                                style: GoogleFonts.dmSans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.text,
+                                  letterSpacing: 0.2,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_tts != null)
+                                buildHeaderButton(
+                                  icon: _ttsIcon,
+                                  onPressed: _onListenTap,
+                                  color: sourceColor,
+                                  label: _ttsLabel,
+                                ),
+                              buildHeaderButton(
+                                icon: Icons.open_in_new_rounded,
+                                onPressed: () async {
+                                  final uri = Uri.parse(widget.article.link);
+                                  // Scheme allowlist: the link comes from
+                                  // feed content, so only real web URLs may
+                                  // leave the app (blocks intent:// and
+                                  // other app-handoff schemes).
+                                  if (uri.scheme != 'http' &&
+                                      uri.scheme != 'https') {
+                                    return;
+                                  }
+                                  if (await canLaunchUrl(uri)) {
+                                    await launchUrl(
+                                      uri,
+                                      mode: LaunchMode.externalApplication,
+                                    );
+                                  }
+                                },
+                                color: sourceColor,
+                                label: 'Open in browser',
+                              ),
+                              buildHeaderButton(
+                                icon: Icons.share_rounded,
+                                onPressed: () {
+                                  SharePlus.instance.share(
+                                    ShareParams(
+                                      text:
+                                          '${widget.article.title}\n\n${widget.article.link}',
+                                    ),
+                                  );
+                                },
+                                color: sourceColor,
+                                label: 'Share article',
+                              ),
+                              buildHeaderButton(
+                                icon: widget.article.isSaved
+                                    ? Icons.favorite_rounded
+                                    : Icons.favorite_border_rounded,
+                                onPressed: () {
+                                  widget.onToggleSave();
+                                  setState(() {});
+                                },
+                                color: widget.article.isSaved
+                                    ? colorScheme.error
+                                    : sourceColor,
+                                label: widget.article.isSaved
+                                    ? 'Saved'
+                                    : 'Save',
+                              ),
+                              // Personal note — a Saved-collection
+                              // feature: notes live in the article
+                              // payload (cloud sync carries them) and
+                              // ride the Markdown export.
+                              if (widget.article.isSaved)
+                                buildHeaderButton(
+                                  icon: widget.article.userNote.isEmpty
+                                      ? Icons.sticky_note_2_outlined
+                                      : Icons.sticky_note_2,
+                                  onPressed: _onEditNote,
+                                  color: sourceColor,
+                                  label: 'Note',
+                                ),
+                              buildHeaderButton(
+                                icon: Icons.close_rounded,
+                                onPressed: widget.onClose,
+                                color: palette.soft,
+                                label: 'Close',
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: palette.rule),
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: scrollController,
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: widenMeasure ? 840 : 640,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (showImages && widget.article.imageUrl != null)
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: imageMaxWidth,
+                                ),
+                                child: _buildFadeInImage(
+                                  widget.article.imageUrl!,
+                                  220,
+                                  AppRadius.image,
+                                ),
+                              ),
+                            if (showImages && widget.article.imageUrl != null)
+                              const SizedBox(height: 16),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
                               child: Row(
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  if (widget.article.author != null) ...[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 6,
+                                      ),
+                                      decoration: AppCardStyles.chipDecoration(
+                                        sourceColor,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.person_outline_rounded,
+                                            size: 13,
+                                            color: sourceColor,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            widget.article.author!,
+                                            style: GoogleFonts.dmSans(
+                                              fontSize: 12,
+                                              color: sourceColor,
+                                              fontWeight: FontWeight.w600,
+                                              letterSpacing: 0.1,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                  ],
                                   Icon(
-                                    Icons.article_rounded,
+                                    Icons.access_time_rounded,
                                     size: 14,
-                                    color: palette.text,
+                                    color: palette.soft,
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    'Full text',
-                                    style: GoogleFonts.dmSans(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: palette.text,
-                                      letterSpacing: 0.2,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (_tts != null)
-                                    buildHeaderButton(
-                                      icon: _ttsIcon,
-                                      onPressed: _onListenTap,
-                                      color: sourceColor,
-                                      label: _ttsLabel,
-                                    ),
-                                  buildHeaderButton(
-                                    icon: Icons.open_in_new_rounded,
-                                    onPressed: () async {
-                                      final uri = Uri.parse(
-                                        widget.article.link,
-                                      );
-                                      // Scheme allowlist: the link comes from
-                                      // feed content, so only real web URLs may
-                                      // leave the app (blocks intent:// and
-                                      // other app-handoff schemes).
-                                      if (uri.scheme != 'http' &&
-                                          uri.scheme != 'https') {
-                                        return;
-                                      }
-                                      if (await canLaunchUrl(uri)) {
-                                        await launchUrl(
-                                          uri,
-                                          mode: LaunchMode.externalApplication,
-                                        );
-                                      }
-                                    },
-                                    color: sourceColor,
-                                    label: 'Open in browser',
-                                  ),
-                                  buildHeaderButton(
-                                    icon: Icons.share_rounded,
-                                    onPressed: () {
-                                      SharePlus.instance.share(
-                                        ShareParams(
-                                          text:
-                                              '${widget.article.title}\n\n${widget.article.link}',
+                                    Helpers.formatDate(widget.article.pubDate),
+                                    style:
+                                        (monoDatelines
+                                        ? GoogleFonts.jetBrainsMono
+                                        : GoogleFonts.dmSans)(
+                                          fontSize: 13,
+                                          color: palette.soft,
+                                          letterSpacing: 0.1,
                                         ),
-                                      );
-                                    },
-                                    color: sourceColor,
-                                    label: 'Share article',
-                                  ),
-                                  buildHeaderButton(
-                                    icon: widget.article.isSaved
-                                        ? Icons.favorite_rounded
-                                        : Icons.favorite_border_rounded,
-                                    onPressed: () {
-                                      widget.onToggleSave();
-                                      setState(() {});
-                                    },
-                                    color: widget.article.isSaved
-                                        ? colorScheme.error
-                                        : sourceColor,
-                                    label: widget.article.isSaved
-                                        ? 'Saved'
-                                        : 'Save',
-                                  ),
-                                  // Personal note — a Saved-collection
-                                  // feature: notes live in the article
-                                  // payload (cloud sync carries them) and
-                                  // ride the Markdown export.
-                                  if (widget.article.isSaved)
-                                    buildHeaderButton(
-                                      icon: widget.article.userNote.isEmpty
-                                          ? Icons.sticky_note_2_outlined
-                                          : Icons.sticky_note_2,
-                                      onPressed: _onEditNote,
-                                      color: sourceColor,
-                                      label: 'Note',
-                                    ),
-                                  buildHeaderButton(
-                                    icon: Icons.close_rounded,
-                                    onPressed: widget.onClose,
-                                    color: palette.soft,
-                                    label: 'Close',
                                   ),
                                 ],
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Divider(height: 1, color: palette.rule),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        controller: scrollController,
-                        padding: const EdgeInsets.all(24),
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: _widenMeasure ? 840 : 640,
+                            const SizedBox(height: AppSpacing.s2),
+                            // Reader-mode controls: theme swatches + Aa.
+                            ReaderControls(
+                              currentTheme: readerTheme,
+                              fontSize: fontSize,
+                              lineHeight: lineHeight,
+                              widenMeasure: widenMeasure,
+                              bodyFont: bodyFont,
+                              isPro: isPro,
+                              onTheme: _persistTheme,
+                              onFontSize: _persistFontSize,
+                              onLineHeight: _persistLineHeight,
+                              onWidenMeasure: _persistWiden,
+                              onBodyFont: _persistBodyFont,
+                              onLockedTheme: (t) {
+                                // R-1: route the locked swatch to the
+                                // paywall as well as explaining it.
+                                unawaited(
+                                  AnalyticsService.logPaywallShown(
+                                    trigger: 'theme_lock',
+                                    savedCount: 0,
+                                  ),
+                                );
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => const PaywallScreen(
+                                      entry: PaywallEntry.themeLock,
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (showImages &&
-                                    widget.article.imageUrl != null)
-                                  ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: imageMaxWidth,
-                                    ),
-                                    child: _buildFadeInImage(
-                                      widget.article.imageUrl!,
-                                      220,
-                                      AppRadius.image,
-                                    ),
-                                  ),
-                                if (showImages &&
-                                    widget.article.imageUrl != null)
-                                  const SizedBox(height: 16),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 16,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      if (widget.article.author != null) ...[
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
-                                          ),
-                                          decoration:
-                                              AppCardStyles.chipDecoration(
-                                                sourceColor,
-                                              ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
+                            const SizedBox(height: AppSpacing.s5),
+                            Text(
+                              widget.article.title,
+                              style: GoogleFonts.playfairDisplay(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w700,
+                                color: palette.text,
+                                height: 1.35,
+                                letterSpacing: -0.4,
+                              ),
+                            ),
+                            _buildSummarizeSection(palette, bodyFont),
+                            const SizedBox(height: 20),
+                            Builder(
+                              builder: (context) {
+                                final hasFullContent =
+                                    _fullContent != null &&
+                                    _fullContent!.trim().isNotEmpty;
+                                final isContentIdentical =
+                                    hasFullContent &&
+                                    _fullContent!.trim() ==
+                                        widget.article.description.trim();
+
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (!isContentIdentical &&
+                                        widget
+                                            .article
+                                            .description
+                                            .isNotEmpty) ...[
+                                      SelectableText(
+                                        widget.article.description,
+                                        style: _bodyStyle(bodyFont).copyWith(
+                                          fontSize: fontSize,
+                                          color: palette.text,
+                                          height: lineHeight,
+                                          letterSpacing: 0.1,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 24),
+                                    ],
+                                    if (_isLoadingContent)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 40,
+                                        ),
+                                        child: Center(
+                                          child: Column(
                                             children: [
-                                              Icon(
-                                                Icons.person_outline_rounded,
-                                                size: 13,
-                                                color: sourceColor,
+                                              CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                valueColor:
+                                                    AlwaysStoppedAnimation<
+                                                      Color
+                                                    >(sourceColor),
                                               ),
-                                              const SizedBox(width: 6),
+                                              const SizedBox(height: 16),
                                               Text(
-                                                widget.article.author!,
+                                                AppLocalizations.of(
+                                                  context,
+                                                ).loadingFullArticle,
                                                 style: GoogleFonts.dmSans(
-                                                  fontSize: 12,
-                                                  color: sourceColor,
-                                                  fontWeight: FontWeight.w600,
-                                                  letterSpacing: 0.1,
+                                                  fontSize: 14,
+                                                  color: palette.soft,
                                                 ),
                                               ),
                                             ],
                                           ),
                                         ),
-                                        const SizedBox(width: 12),
-                                      ],
-                                      Icon(
-                                        Icons.access_time_rounded,
-                                        size: 14,
-                                        color: palette.soft,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        Helpers.formatDate(
-                                          widget.article.pubDate,
-                                        ),
-                                        style:
-                                            (_monoDatelines
-                                            ? GoogleFonts.jetBrainsMono
-                                            : GoogleFonts.dmSans)(
-                                              fontSize: 13,
-                                              color: palette.soft,
-                                              letterSpacing: 0.1,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: AppSpacing.s2),
-                                // Reader-mode controls: theme swatches + Aa.
-                                ReaderControls(
-                                  currentTheme: _readerTheme,
-                                  fontSize: _fontSize,
-                                  lineHeight: _lineHeight,
-                                  widenMeasure: _widenMeasure,
-                                  bodyFont: _bodyFont,
-                                  isPro: settings.isPro,
-                                  onTheme: _persistTheme,
-                                  onFontSize: _persistFontSize,
-                                  onLineHeight: _persistLineHeight,
-                                  onWidenMeasure: _persistWiden,
-                                  onBodyFont: _persistBodyFont,
-                                  onLockedTheme: (t) {
-                                    // R-1: route the locked swatch to the
-                                    // paywall as well as explaining it.
-                                    unawaited(
-                                      AnalyticsService.logPaywallShown(
-                                        trigger: 'theme_lock',
-                                        savedCount: 0,
-                                      ),
-                                    );
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => const PaywallScreen(
-                                          entry: PaywallEntry.themeLock,
+                                      )
+                                    else if (hasFullContent)
+                                      SelectableText(
+                                        _fullContent!,
+                                        style: _bodyStyle(bodyFont).copyWith(
+                                          fontSize: isContentIdentical
+                                              ? fontSize
+                                              : fontSize - 1,
+                                          color: isContentIdentical
+                                              ? palette.text
+                                              : palette.soft,
+                                          height: isContentIdentical
+                                              ? lineHeight
+                                              : lineHeight + 0.1,
+                                          letterSpacing: 0.05,
                                         ),
                                       ),
-                                    );
-                                  },
-                                ),
-                                const SizedBox(height: AppSpacing.s5),
-                                Text(
-                                  widget.article.title,
-                                  style: GoogleFonts.playfairDisplay(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.w700,
-                                    color: palette.text,
-                                    height: 1.35,
-                                    letterSpacing: -0.4,
-                                  ),
-                                ),
-                                _buildSummarizeSection(palette),
-                                const SizedBox(height: 20),
-                                Builder(
-                                  builder: (context) {
-                                    final hasFullContent =
-                                        _fullContent != null &&
-                                        _fullContent!.trim().isNotEmpty;
-                                    final isContentIdentical =
-                                        hasFullContent &&
-                                        _fullContent!.trim() ==
-                                            widget.article.description.trim();
-
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (!isContentIdentical &&
-                                            widget
-                                                .article
-                                                .description
-                                                .isNotEmpty) ...[
-                                          SelectableText(
-                                            widget.article.description,
-                                            style: _bodyStyle().copyWith(
-                                              fontSize: _fontSize,
-                                              color: palette.text,
-                                              height: _lineHeight,
-                                              letterSpacing: 0.1,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 24),
-                                        ],
-                                        if (_isLoadingContent)
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 40,
-                                            ),
-                                            child: Center(
-                                              child: Column(
-                                                children: [
-                                                  CircularProgressIndicator(
-                                                    strokeWidth: 2,
-                                                    valueColor:
-                                                        AlwaysStoppedAnimation<
-                                                          Color
-                                                        >(sourceColor),
-                                                  ),
-                                                  const SizedBox(height: 16),
-                                                  Text(
-                                                    AppLocalizations.of(
-                                                      context,
-                                                    ).loadingFullArticle,
-                                                    style: GoogleFonts.dmSans(
-                                                      fontSize: 14,
-                                                      color: palette.soft,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          )
-                                        else if (hasFullContent)
-                                          SelectableText(
-                                            _fullContent!,
-                                            style: _bodyStyle().copyWith(
-                                              fontSize: isContentIdentical
-                                                  ? _fontSize
-                                                  : _fontSize - 1,
-                                              color: isContentIdentical
-                                                  ? palette.text
-                                                  : palette.soft,
-                                              height: isContentIdentical
-                                                  ? _lineHeight
-                                                  : _lineHeight + 0.1,
-                                              letterSpacing: 0.05,
-                                            ),
-                                          ),
-                                      ],
-                                    );
-                                  },
-                                ),
-                                const SizedBox(height: 120),
-                              ],
+                                  ],
+                                );
+                              },
                             ),
-                          ),
+                            const SizedBox(height: 120),
+                          ],
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              );
-            },
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
   /// Body font for the article text. 'dm' → DM Sans; 'lora' → Lora.
-  TextStyle _bodyStyle() {
-    if (_bodyFont == 'lora') {
+  TextStyle _bodyStyle(String bodyFont) {
+    if (bodyFont == 'lora') {
       return GoogleFonts.lora(fontWeight: FontWeight.w400);
     }
     return GoogleFonts.dmSans(fontWeight: FontWeight.w400);

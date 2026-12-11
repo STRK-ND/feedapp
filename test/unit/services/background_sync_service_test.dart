@@ -1,4 +1,5 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:workmanager/workmanager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -106,5 +107,13 @@ void main() {
         await scheduleBackgroundSync(settings);
       },
     );
+  });
+
+  group('backgroundSyncConstraints', () {
+    test('requires connectivity and a battery that is not low', () {
+      final constraints = backgroundSyncConstraints();
+      expect(constraints.networkType, NetworkType.connected);
+      expect(constraints.requiresBatteryNotLow, isTrue);
+    });
   });
 }

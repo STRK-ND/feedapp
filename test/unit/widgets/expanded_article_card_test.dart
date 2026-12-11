@@ -117,6 +117,57 @@ void main() {
     expect(article.fetchedFullContent, isNotNull);
   });
 
+  testWidgets(
+    'reader typography follows live settings changes (notifier is the single source)',
+    (tester) async {
+      final body = 'Server-extracted article body. ' * 20;
+      final article = _article(fullContent: body, description: 'Teaser.');
+
+      SharedPreferences.setMockInitialValues({});
+      final service = SettingsService();
+      await service.init();
+      final notifier = SettingsNotifier(service);
+      await notifier.loadSettings();
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<SettingsNotifier>.value(
+          value: notifier,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: ExpandedArticleCard(
+                article: article,
+                onClose: () {},
+                onToggleSave: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final bodySelectable = find.byWidgetPredicate(
+        (w) => w is SelectableText && w.data == body,
+      );
+      expect(bodySelectable, findsOneWidget);
+      // The reader applies a small content-dependent offset to the raw
+      // setting; the live-update contract under test is the delta.
+      final before =
+          tester.widget<SelectableText>(bodySelectable).style?.fontSize ?? 0.0;
+
+      // Change the setting through the notifier: the reader must pick it up
+      // on the next build — no local shadow state, no restart.
+      await notifier.setFontSize(notifier.fontSize + 4);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<SelectableText>(bodySelectable).style?.fontSize,
+        before + 4.0,
+      );
+    },
+  );
+
   testWidgets('note dialog: hidden for unsaved, saves for saved articles', (
     tester,
   ) async {

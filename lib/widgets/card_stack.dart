@@ -290,47 +290,44 @@ class _CardStackState extends State<CardStack> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<SettingsNotifier>(
-      builder: (context, settings, _) {
-        if (widget.articles.isEmpty) {
-          return widget.emptyState;
-        }
+    // Select-scoped: the stack rebuilds only when image settings change,
+    // not on unrelated settings writes.
+    final showImages = context.select<SettingsNotifier, bool>(
+      (s) => s.showImages,
+    );
+    final imageMaxWidth = context.select<SettingsNotifier, int>(
+      (s) => s.imageMaxWidth,
+    );
+    if (widget.articles.isEmpty) {
+      return widget.emptyState;
+    }
 
-        final article = widget.articles.first;
-        final imageMaxWidth = settings.dataSaverMode ? 400 : 800;
+    final article = widget.articles.first;
 
-        return Stack(
-          children: [
-            if (widget.articles.length > 1)
-              Transform.translate(
-                offset: const Offset(0, 10),
-                child: Transform.scale(
-                  scale: 0.95,
-                  child: _buildArticleCard(
-                    widget.articles[1],
-                    1,
-                    false,
-                    settings.showImages,
-                    imageMaxWidth,
-                  ),
-                ),
-              ),
-            SwipeableCard(
-              key: ValueKey('card_${article.id}'),
+    return Stack(
+      children: [
+        if (widget.articles.length > 1)
+          Transform.translate(
+            offset: const Offset(0, 10),
+            child: Transform.scale(
+              scale: 0.95,
               child: _buildArticleCard(
-                article,
-                0,
-                true,
-                settings.showImages,
+                widget.articles[1],
+                1,
+                false,
+                showImages,
                 imageMaxWidth,
               ),
-              onSwipeRight: () => widget.onSwipeRight(0),
-              onSwipeLeft: () => widget.onSwipeLeft(0),
-              onTap: () => widget.onTap(0),
             ),
-          ],
-        );
-      },
+          ),
+        SwipeableCard(
+          key: ValueKey('card_${article.id}'),
+          child: _buildArticleCard(article, 0, true, showImages, imageMaxWidth),
+          onSwipeRight: () => widget.onSwipeRight(0),
+          onSwipeLeft: () => widget.onSwipeLeft(0),
+          onTap: () => widget.onTap(0),
+        ),
+      ],
     );
   }
 }

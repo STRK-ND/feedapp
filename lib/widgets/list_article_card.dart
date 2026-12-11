@@ -22,6 +22,11 @@ import '../utils/article_view.dart';
 import '../utils/design_tokens.dart';
 
 class ListArticleCard extends StatelessWidget {
+  /// Test hook for the rebuild-scoping contract: counts how many times the
+  /// row's select-scoped image subtree rebuilt.
+  @visibleForTesting
+  static int debugBuilds = 0;
+
   final Article article;
   final int index;
   final bool showUnreadDot;
@@ -114,41 +119,57 @@ class ListArticleCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: AppSpacing.s3),
-                Consumer<SettingsNotifier>(
-                  builder: (context, settings, _) {
-                    if (!settings.showImages) return const SizedBox.shrink();
-                    if (article.imageUrl == null) {
-                      return const SizedBox.shrink();
-                    }
-                    return ClipRRect(
-                      borderRadius: BorderRadius.circular(AppRadius.card),
-                      child: RepaintBoundary(
-                        child: CachedNetworkImage(
-                          imageUrl: article.imageUrl!,
-                          fit: BoxFit.cover,
-                          cacheManager: AppCacheManager(),
-                          // Decode cap: a 200dp row must not decode a
-                          // 4000px source into a full bitmap (tens of MB
-                          // per image, GC churn while scrolling).
-                          memCacheWidth: 800,
-                          width: double.infinity,
-                          height: 200,
-                          fadeInDuration: AppMotion.base,
-                          placeholder: (context, _) =>
-                              Container(color: ruleColor),
-                          errorWidget: (context, _, _) =>
-                              Container(color: ruleColor),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                // Select-scoped in its own widget: rebuilds only when
+                // showImages or imageMaxWidth changes, not on unrelated
+                // settings writes.
+                _RowImage(article: article, placeholderColor: ruleColor),
                 const SizedBox(height: AppSpacing.s3),
                 // Hairline — keep a fixed slot so trailing border aligns.
                 SizedBox(height: 0.5, child: Container(color: ruleColor)),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The list row's image, in its own widget so it can select-scope its two
+/// settings dependencies. Decodes at the user's data-saver-aware budget
+/// instead of a hardcoded width.
+class _RowImage extends StatelessWidget {
+  final Article article;
+  final Color placeholderColor;
+
+  const _RowImage({required this.article, required this.placeholderColor});
+
+  @override
+  Widget build(BuildContext context) {
+    ListArticleCard.debugBuilds++;
+    final showImages = context.select<SettingsNotifier, bool>(
+      (s) => s.showImages,
+    );
+    final imageMaxWidth = context.select<SettingsNotifier, int>(
+      (s) => s.imageMaxWidth,
+    );
+    if (!showImages) return const SizedBox.shrink();
+    if (article.imageUrl == null) return const SizedBox.shrink();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      child: RepaintBoundary(
+        child: CachedNetworkImage(
+          imageUrl: article.imageUrl!,
+          fit: BoxFit.cover,
+          cacheManager: AppCacheManager(),
+          // Decode cap: a 200dp row must not decode a 4000px source into a
+          // full bitmap (tens of MB per image, GC churn while scrolling).
+          memCacheWidth: imageMaxWidth,
+          width: double.infinity,
+          height: 200,
+          fadeInDuration: AppMotion.base,
+          placeholder: (context, _) => Container(color: placeholderColor),
+          errorWidget: (context, _, _) => Container(color: placeholderColor),
         ),
       ),
     );
