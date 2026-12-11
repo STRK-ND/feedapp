@@ -181,10 +181,6 @@ jobs:
       - image: cimg/android:2026.08.1
     environment:
       FLUTTER_VERSION: "3.47.2"
-      # Gradle configuration cache: verified compatible with this project's
-      # Gradle 9.5 + Flutter plugin (gradlew help --configuration-cache reuses
-      # the entry). Cuts the configuration phase on every build.
-      GRADLE_OPTS: "-Dorg.gradle.configuration-cache=true"
     steps:
       - resolve_pinned_sdk
       - checkout
@@ -219,10 +215,6 @@ jobs:
       - image: cimg/android:2026.08.1
     environment:
       FLUTTER_VERSION: "3.47.2"
-      # Gradle configuration cache: verified compatible with this project's
-      # Gradle 9.5 + Flutter plugin (gradlew help --configuration-cache reuses
-      # the entry). Cuts the configuration phase on every build.
-      GRADLE_OPTS: "-Dorg.gradle.configuration-cache=true"
     steps:
       - resolve_pinned_sdk
       - checkout
@@ -248,10 +240,6 @@ jobs:
       - image: cimg/android:2026.08.1
     environment:
       FLUTTER_VERSION: "3.47.2"
-      # Gradle configuration cache: verified compatible with this project's
-      # Gradle 9.5 + Flutter plugin (gradlew help --configuration-cache reuses
-      # the entry). Cuts the configuration phase on every build.
-      GRADLE_OPTS: "-Dorg.gradle.configuration-cache=true"
     steps:
       - resolve_pinned_sdk
       - checkout
@@ -308,9 +296,6 @@ jobs:
       - image: cimg/android:2026.08.1
     environment:
       FLUTTER_VERSION: "3.47.2"
-      # Same Gradle configuration-cache win as the build jobs: the release
-      # path still builds all three artifacts sequentially.
-      GRADLE_OPTS: "-Dorg.gradle.configuration-cache=true"
     steps:
       - run:
           name: Resolve pinned SDK commit
