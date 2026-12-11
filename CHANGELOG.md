@@ -7,7 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Worker: per-item parse isolation (openspec change `hardening-followups`).**
+  A malformed feed item (e.g. an out-of-range numeric entity) now skips only
+  that item instead of aborting the source's remaining items for the cycle.
+  Regression: `workers/test/feed-worker.test.js` (malformed-first-item test).
+- **Worker: cache directives on public reads only.** `Cache-Control` moved out
+  of the shared CORS helper: `GET /articles`, `GET /sources` and `/health`
+  keep `public, max-age=60`; mutating routes emit no public directive
+  (`POST /summarize` sends `private, no-store`). Regression:
+  `workers/test/feed-worker.test.js` (cache policy test).
+- **Client: custom-source URL validation at the service layer.**
+  `SettingsService.addCustomSource` enforces http/https + non-empty host for
+  every caller; the OPML import path counts and reports skipped invalid URLs
+  (new `opmlSkippedInvalid` l10n string, en + hi). Regression:
+  `test/unit/services/settings_service_test.dart` (validation group).
+
+### Security
+- **Worker: bounded subscription rows.** `POST /subscribe` now stores only
+  the fields the push fan-out consumes, each validated and clamped (topic
+  <=64 chars, <=20 categories, <=50 muted terms, 64 chars each), with a
+  16 KiB serialized-row backstop rejected as HTTP 413. The fan-out skips
+  any stored row over the cap instead of reading it in full. Closes the
+  audit finding where unbounded rows multiplied billed KV reads on every
+  announce cycle. Regression: `workers/test/feed-worker.test.js`
+  (subscription row bounds group).
+- **Removed the committed internal security audit report.** `burp-audite.md`
+  is no longer tracked (kept locally via .gitignore); the internal security
+  architecture is no longer part of the published source tree.
+
 ### Added
+- **Performance & power pass (openspec change `ui-perf-battery-polish`):**
+  the grain overlay renders its noise once into a cached image instead of
+  drawing ~10k circles per layer invalidation; data-saver mode now caps the
+  image decode width on the list rows and the reader hero (it previously
+  only reached the card stack); the background refresh declares a
+  battery-not-low constraint; the reader sheet no longer mirrors settings
+  into widget state during build (the notifier is the single source); card
+  widgets rebuild only for the settings fields they consume; and the
+  continuous view memoizes its recency grouping. Regression:
+  `test/unit/widgets/list_article_card_test.dart` (data-saver decode budget
+  + rebuild-scoping counters), `test/unit/widgets/grain_overlay_test.dart`
+  (texture pixel-identical to the original painter, determinism, density/alpha
+  band), `test/unit/widgets/continuous_feed_list_test.dart` (memoization),
+  `test/unit/services/background_sync_service_test.dart` (constraints),
+  `test/unit/widgets/expanded_article_card_test.dart` (live typography
+  updates).
+
 - **Saved-collection notes + Markdown export (market roadmap Tier 2,
   feature 5):** a Note action on saved articles in the reader (hidden for
   unsaved ones — notes belong to the Saved collection); the note lives
