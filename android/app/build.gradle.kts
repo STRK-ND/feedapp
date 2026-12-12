@@ -66,6 +66,14 @@ android {
     }
   }
 
+  // AGP 9 disables resource values by default (AGP 8 had them on). The
+  // distribution flavors override app_name via resValue, so the feature must
+  // be re-enabled explicitly or configuration fails with: Product Flavor
+  // play contains custom resource values, but the feature is disabled.
+  buildFeatures {
+    resValues = true
+  }
+
   buildTypes {
     getByName("release") {
       isMinifyEnabled = true
