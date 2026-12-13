@@ -12,7 +12,7 @@ class AppConfig {
   AppConfig._();
 
   // App info
-  static const String appName = 'Curated Feeds';
+  static const String appName = 'Curated Feeds – RSS Aggregator';
   static String? _cachedVersion;
 
   /// App version — loaded from PackageInfo, falls back to '0.0.0'

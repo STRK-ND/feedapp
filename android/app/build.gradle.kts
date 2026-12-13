@@ -58,11 +58,11 @@ android {
   productFlavors {
     create("play") {
       dimension = "distribution"
-      resValue("string", "app_name", "Curated Feeds")
+      resValue("string", "app_name", "Curated Feeds – RSS Aggregator")
     }
     create("direct") {
       dimension = "distribution"
-      resValue("string", "app_name", "Curated Feeds Direct")
+      resValue("string", "app_name", "Curated Feeds – RSS Aggregator")
     }
   }
 
