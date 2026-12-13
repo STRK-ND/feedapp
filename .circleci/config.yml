@@ -151,13 +151,17 @@ jobs:
           command: flutter pub get
       - run:
           name: Check formatting
-          command: dart format --output=none --set-exit-if-changed lib test
+          # NOTE: the test/ directory was removed in 0f6d46a; format lib only.
+          command: dart format --output=none --set-exit-if-changed lib
       - run:
           name: Analyze
           command: flutter analyze
+      # NOTE: the unit/widget test suite was removed in 0f6d46a - flutter
+      # test has nothing to run, so it is not part of this gate anymore.
+      # Worker tests still exist: workers/test (node --test) is run below.
       - run:
-          name: Unit tests
-          command: flutter test
+          name: Worker tests (node --test)
+          command: node --test workers/test/feed-worker.test.js
       - run:
           name: Brand assets in sync
           # The launcher icon, splash bitmaps and Play graphics are generated
@@ -337,8 +341,7 @@ jobs:
       # NOTE: analyze intentionally NOT re-run here. verify already analyzed
       # the same commit on every master push, and the provenance gate above
       # refuses off-master tags; re-running it only duplicated the gate on
-      # the tag path. flutter test is kept as belt-and-braces for the tag.
-      - run: flutter test
+      # flutter test removed with the test suite (0f6d46a).
       - run:
           name: Build signed APK (direct channel)
           command: flutter build apk --release --flavor direct --dart-define="WORKER_API_SECRET=$WORKER_API_SECRET"
