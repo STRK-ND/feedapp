@@ -4,7 +4,7 @@
 //   GET    /articles?page=N&pageSize=M   → paginated merged feed
 //   GET    /articles/refresh             → bypass cache
 //   GET    /sources                      → canonical source list
-//   PUT    /sources                      → override source list (secret-gated)
+//   PUT    /sources                      → override source list (signed admin request)
 //   POST   /subscribe                    → register FCM token for new-articles
 //   DELETE /subscribe                    → remove FCM token
 //   GET    /health                       → liveness
@@ -22,10 +22,16 @@
 //                          (it authenticates app-side reads with side
 //                          effects: /subscribe, /articles/refresh), so treat
 //                          it as public knowledge, not a security boundary.
-//   ADMIN_SECRET         — REQUIRED for PUT /sources (canonical list
-//                          override = global content injection). Must never
-//                          be embedded in the app; CLI/wrangler only. Admin
-//                          requests fail closed when unset.
+//   ADMIN_SECRET         — REQUIRED HMAC key for PUT /sources (canonical
+//                          list override = global content injection). Must
+//                          never be embedded in the app; CLI/wrangler only.
+//                          Admin requests carry x-timestamp + x-signature,
+//                          where the signature is hex HMAC-SHA256 over
+//                          "<METHOD>\n<PATH>\n<TIMESTAMP>\n<sha256hex(body)>"
+//                          and must be within ±300s. Fail closed when unset.
+//                          Any future inbound webhook receiver MUST verify
+//                          its signature over the raw payload before side
+//                          effects (401 on failure).
 
 // ---------------------------------------------------------------------------
 // Canonical source list — served by GET /sources and THE source of truth.
@@ -77,10 +83,18 @@ const EXTRACT_MATERIAL_RATIO = 1.5;
 // limit). Shed extracted bodies before the serialized cache gets near it.
 const CACHE_SOFT_LIMIT_BYTES = 20 * 1024 * 1024;
 const CORS_ALLOWED_ORIGIN = 'https://curated-feeds-worker.raj15400881.workers.dev';
-// Cache policy: only public GET responses carry a public directive.
-const PUBLIC_READ_CACHE = 'public, max-age=60';
-// Per-user response bodies (summaries) must never sit in a shared cache.
-const NO_STORE_CACHE = 'private, no-store';
+// Cache policy: public read responses may be stored at the CDN edge.
+// s-maxage matches the 5-minute article-cache TTL (edge staleness can never
+// exceed what the KV path already serves); no client max-age, since the app
+// manages its own refresh cadence.
+const PUBLIC_READ_CACHE = 'public, s-maxage=300, stale-while-revalidate=30';
+// Side-effecting and per-user responses must never be stored by any cache.
+const NO_STORE_CACHE = 'no-store';
+
+function noStore(response) {
+  response.headers.set('Cache-Control', NO_STORE_CACHE);
+  return response;
+}
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -96,7 +110,7 @@ export default {
 
     try {
       if (url.pathname === '/health') {
-        return json({ ok: true, ts: Date.now() }, 200, { cache: PUBLIC_READ_CACHE });
+        return json({ ok: true, ts: Date.now() }, 200, { cache: NO_STORE_CACHE });
       }
       if (url.pathname === '/sources' && request.method === 'GET') {
         const srcIp = request.headers.get('CF-Connecting-IP') ?? 'local';
@@ -108,34 +122,40 @@ export default {
         const sourceList = await getSourceList(env);
         const etag = `"${await sha1Hex(JSON.stringify(sourceList))}"`;
         if (request.headers.get('If-None-Match') === etag) {
-          return cors(new Response(null, { status: 304, headers: { ETag: etag } }));
+          return cors(new Response(null, {
+            status: 304,
+            headers: { ETag: etag, 'Cache-Control': PUBLIC_READ_CACHE },
+          }));
         }
         return json({ sources: sourceList }, 200, { etag, cache: PUBLIC_READ_CACHE });
       }
       if (url.pathname === '/sources' && request.method === 'PUT') {
-        if (!(await isAuthorized(request, env, 'admin'))) {
-          return json({ error: 'unauthorized' }, 401);
+        // Admin mutations require a timestamped HMAC signature (see
+        // verifyAdminSignature) — a static x-api-secret is not accepted.
+        const bodyText = await request.text();
+        if (!(await verifyAdminSignature(request, env, bodyText))) {
+          return noStore(json({ error: 'unauthorized' }, 401));
         }
-        return await handlePutSources(request, env);
+        return noStore(await handlePutSources(bodyText, env));
       }
       if (url.pathname === '/articles' && request.method === 'GET') {
         return await handleArticles(request, url, env);
       }
       if (url.pathname === '/articles/refresh' && request.method === 'GET') {
-        if (!(await isAuthorized(request, env))) return json({ error: 'unauthorized' }, 401);
+        if (!(await isAuthorized(request, env))) return noStore(json({ error: 'unauthorized' }, 401));
         const refreshIp = request.headers.get('CF-Connecting-IP') ?? 'local';
         if (!(await consumeRate(env, 'refresh:' + refreshIp, 5, 60))) {
-          return json({ error: 'rate_limited' }, 429);
+          return noStore(json({ error: 'rate_limited' }, 429));
         }
-        return await handleForceRefresh(ctx, env);
+        return noStore(await handleForceRefresh(ctx, env));
       }
       if (url.pathname === '/subscribe' && request.method === 'POST') {
-        if (!(await isAuthorized(request, env))) return json({ error: 'unauthorized' }, 401);
-        return await handleSubscribe(request, env);
+        if (!(await isAuthorized(request, env))) return noStore(json({ error: 'unauthorized' }, 401));
+        return noStore(await handleSubscribe(request, env));
       }
       if (url.pathname === '/subscribe' && request.method === 'DELETE') {
-        if (!(await isAuthorized(request, env))) return json({ error: 'unauthorized' }, 401);
-        return await handleUnsubscribe(request, env);
+        if (!(await isAuthorized(request, env))) return noStore(json({ error: 'unauthorized' }, 401));
+        return noStore(await handleUnsubscribe(request, env));
       }
       if (url.pathname === '/summarize' && request.method === 'POST') {
         return await handleSummarize(request, env);
@@ -209,6 +229,69 @@ function timingSafeEqual(a, b) {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
   return diff === 0;
+}
+
+// ---------------------------------------------------------------------------
+// Request signing for privileged admin mutations (PUT /sources).
+//
+// Canonical string: METHOD\nPATH\nTIMESTAMP\nSHA256_HEX(body)
+// Headers: x-timestamp (unix seconds, ±300s skew allowed),
+//          x-signature (hex HMAC-SHA256 using ADMIN_SECRET).
+// The same contract is required for any future inbound webhook receiver:
+// verify the signature over the raw payload BEFORE parsing or side effects.
+// ---------------------------------------------------------------------------
+const SIGNATURE_MAX_SKEW_SECONDS = 300;
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function hmacSha256Hex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(message),
+  );
+  return [...new Uint8Array(sig)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function canonicalAdminRequest(method, path, timestamp, bodyHashHex) {
+  return `${method}\n${path}\n${timestamp}\n${bodyHashHex}`;
+}
+
+async function verifyAdminSignature(request, env, bodyText) {
+  if (!env.ADMIN_SECRET) {
+    console.error('admin_secret_not_configured');
+    return false;
+  }
+  const timestamp = request.headers.get('x-timestamp') ?? '';
+  const signature = (request.headers.get('x-signature') ?? '').toLowerCase();
+  const ts = parseInt(timestamp, 10);
+  if (!Number.isFinite(ts) || signature.length !== 64) return false;
+  const now = Math.floor(Date.now() / 1000);
+  if (Math.abs(now - ts) > SIGNATURE_MAX_SKEW_SECONDS) return false;
+  const url = new URL(request.url);
+  const bodyHash = await sha256Hex(bodyText ?? '');
+  const expected = await hmacSha256Hex(
+    env.ADMIN_SECRET,
+    canonicalAdminRequest(request.method, url.pathname, timestamp, bodyHash),
+  );
+  return await secretsMatch(signature, expected);
 }
 
 // Per-isolate fast path for the rate limiter. The KV counter below was
@@ -606,10 +689,10 @@ async function getSourceList(env) {
 // PUT /sources body: { sources: [{ id, name, url, category, color?, icon? }] }.
 // Validates shape and caps size; an empty array is rejected so a bad call
 // can never blank the feed.
-async function handlePutSources(request, env) {
+async function handlePutSources(bodyText, env) {
   let body;
   try {
-    body = await request.json();
+    body = JSON.parse(bodyText);
   } catch {
     return json({ error: 'invalid_json' }, 400);
   }

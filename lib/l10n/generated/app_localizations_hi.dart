@@ -291,6 +291,28 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get mutedKeywordAddedSnack => 'शब्द म्यूट किया गया';
+
+  @override
+  String get mutedKeywordRemovedSnack => 'शब्द अनम्यूट किया गया';
+
+  @override
+  String get mutedKeywordEmptyError => 'म्यूट करने के लिए शब्द दर्ज करें';
+
+  @override
+  String get mutedKeywordDuplicateError => 'यह शब्द पहले से म्यूट है';
+
+  @override
+  String sourceUnsubscribedSnack(String name) {
+    return '$name से अनसब्सक्राइब किया गया';
+  }
+
+  @override
+  String customSourceRemovedSnack(String name) {
+    return '$name हटाया गया';
+  }
+
+  @override
   String get dialogDone => 'Done';
 
   @override
@@ -747,6 +769,63 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get deleteAccountTypePrompt => 'पुष्टि के लिए DELETE टाइप करें';
+
+  @override
+  String get deleteAccountMismatchError =>
+      'लिखा गया टेक्स्ट DELETE से मेल नहीं खाता';
+
+  @override
+  String get twoFactorTitle => 'दो-चरणीय प्रमाणीकरण';
+
+  @override
+  String get twoFactorOn => 'चालू — साइन-इन पर ऑथेंटिकेटर कोड आवश्यक है';
+
+  @override
+  String get twoFactorOff => 'बंद';
+
+  @override
+  String get twoFactorEnableTitle => 'दो-चरणीय प्रमाणीकरण चालू करें';
+
+  @override
+  String get twoFactorEnableInstructions =>
+      'यह कुंजी अपने ऑथेंटिकेटर ऐप में जोड़ें, फिर उसके दिखाए गए 6 अंकों का कोड दर्ज करें:';
+
+  @override
+  String get twoFactorCodeLabel => '6 अंकों का कोड';
+
+  @override
+  String get twoFactorVerify => 'सत्यापित करें';
+
+  @override
+  String get twoFactorWrongCode =>
+      'यह कोड काम नहीं किया। ऑथेंटिकेटर जाँचें और फिर कोशिश करें।';
+
+  @override
+  String get twoFactorUnavailable =>
+      'इस खाते के लिए दो-चरणीय प्रमाणीकरण अभी उपलब्ध नहीं है।';
+
+  @override
+  String get twoFactorEnabledSnack => 'दो-चरणीय प्रमाणीकरण चालू हुआ';
+
+  @override
+  String get twoFactorDisabledSnack => 'दो-चरणीय प्रमाणीकरण बंद हुआ';
+
+  @override
+  String get twoFactorDisableTitle => 'दो-चरणीय प्रमाणीकरण बंद करें?';
+
+  @override
+  String get twoFactorDisableBody =>
+      'साइन-इन पर अब ऑथेंटिकेटर ऐप से कोड नहीं माँगा जाएगा।';
+
+  @override
+  String get twoFactorDisableAction => 'बंद करें';
+
+  @override
+  String get twoFactorSignInTitle => 'अपना ऑथेंटिकेटर कोड दर्ज करें';
+
+  @override
+  String get twoFactorSignInBody =>
+      'साइन-इन पूरा करने के लिए अपने ऑथेंटिकेटर ऐप से 6 अंकों का कोड दर्ज करें।';
 
   @override
   String get deleteAccountConfirm => 'हमेशा के लिए हटाएँ';

@@ -90,3 +90,7 @@ build*.json
 
 # Internal security audit report (kept locally, not published)
 burp-audite.md
+
+# Tool/build caches
+.wrangler/
+node_modules/

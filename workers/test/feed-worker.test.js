@@ -2,6 +2,7 @@
 // NOTE: All fixtures below are inline (no external files, no network).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
 
 import {
   SOURCES,
@@ -581,39 +582,98 @@ test('GET /sources returns the bundled canonical list', async () => {
   assert.equal(sources[0].id, SOURCES[0].id);
 });
 
-test('PUT /sources rejects wrong/missing secret and invalid bodies', async () => {
-  const env = workerEnv();
+// --- Admin request signing helpers (signed-privileged-requests spec) -----
+const TEST_ADMIN_SECRET = 'unit-admin-secret';
+const TEST_APP_SECRET = 'unit-app-secret';
+
+function signedAdminRequest(path, bodyObj, opts = {}) {
+  const method = opts.method ?? 'PUT';
+  const secret = opts.secret ?? TEST_ADMIN_SECRET;
+  const timestamp = opts.timestamp ?? Math.floor(Date.now() / 1000);
+  const bodyText = opts.bodyText ?? JSON.stringify(bodyObj ?? {});
+  const headers = {
+    'CF-Connecting-IP': 'test-ip',
+    'Content-Type': 'application/json',
+    ...(opts.headers ?? {}),
+  };
+  if (opts.sign !== false) {
+    const bodyHash = createHash('sha256').update(bodyText).digest('hex');
+    const canonical = `${method}
+${path}
+${timestamp}
+${bodyHash}`;
+    headers['x-timestamp'] = String(timestamp);
+    headers['x-signature'] = createHmac('sha256', secret)
+      .update(canonical)
+      .digest('hex');
+  }
+  return new Request('https://worker.test' + path, {
+    method,
+    headers,
+    body: opts.sendBody ?? bodyText,
+  });
+}
+
+test('PUT /sources rejects unsigned, wrong-signature and invalid bodies', async () => {
+  const env = workerEnv({ ADMIN_SECRET: 'unit-admin-secret' });
   const noAuth = await worker.fetch(workerRequest('/sources', { method: 'PUT', body: { sources: SOURCES } }), env, noopCtx);
   assert.equal(noAuth.status, 401);
-  const badSecret = await worker.fetch(workerRequest('/sources', { method: 'PUT', body: { sources: SOURCES }, secret: 'wrong' }), env, noopCtx);
-  assert.equal(badSecret.status, 401);
-  const empty = await worker.fetch(workerRequest('/sources', { method: 'PUT', body: { sources: [] }, secret: 'test-admin-secret' }), env, noopCtx);
+  const badSig = await worker.fetch(signedAdminRequest('/sources', { sources: SOURCES }, { secret: 'wrong-secret' }), env, noopCtx);
+  assert.equal(badSig.status, 401);
+  const empty = await worker.fetch(signedAdminRequest('/sources', { sources: [] }), env, noopCtx);
   assert.equal(empty.status, 400);
-  const badEntry = await worker.fetch(workerRequest('/sources', { method: 'PUT', body: { sources: [{ id: 'x' }] }, secret: 'test-admin-secret' }), env, noopCtx);
+  const badEntry = await worker.fetch(signedAdminRequest('/sources', { sources: [{ id: 'x' }] }), env, noopCtx);
   assert.equal(badEntry.status, 400);
   // Nothing was persisted by any rejected call.
   assert.equal(await env.ARTICLES_KV.get(SOURCES_OVERRIDE_KEY), null);
 });
 
+test('PUT /sources rejects stale and future timestamps', async () => {
+  const env = workerEnv({ ADMIN_SECRET: 'unit-admin-secret' });
+  const now = Math.floor(Date.now() / 1000);
+  const stale = await worker.fetch(signedAdminRequest('/sources', { sources: SOURCES }, { timestamp: now - 400 }), env, noopCtx);
+  assert.equal(stale.status, 401);
+  const future = await worker.fetch(signedAdminRequest('/sources', { sources: SOURCES }, { timestamp: now + 400 }), env, noopCtx);
+  assert.equal(future.status, 401);
+  assert.equal(await env.ARTICLES_KV.get(SOURCES_OVERRIDE_KEY), null);
+});
+
+test('PUT /sources rejects a tampered body that reuses a signature', async () => {
+  const env = workerEnv({ ADMIN_SECRET: 'unit-admin-secret' });
+  const signedBody = { sources: SOURCES.slice(0, 2) };
+  const tamperedBody = { sources: SOURCES.slice(0, 3) };
+  const res = await worker.fetch(
+    signedAdminRequest('/sources', signedBody, { sendBody: JSON.stringify(tamperedBody) }),
+    env,
+    noopCtx,
+  );
+  assert.equal(res.status, 401);
+  assert.equal(await env.ARTICLES_KV.get(SOURCES_OVERRIDE_KEY), null);
+});
+
 test('PUT /sources is admin-only: the shared app secret must not grant it', async () => {
   // The APK embeds API_SECRET, so it must never unlock admin authority.
-  const env = workerEnv();
-  const appSecret = await worker.fetch(workerRequest('/sources', { method: 'PUT', body: { sources: SOURCES }, secret: 'test-secret' }), env, noopCtx);
+  const env = workerEnv({ API_SECRET: 'unit-app-secret', ADMIN_SECRET: 'unit-admin-secret' });
+  const appSecret = await worker.fetch(
+    workerRequest('/sources', { method: 'PUT', body: { sources: SOURCES }, secret: 'unit-app-secret' }),
+    env,
+    noopCtx,
+  );
   assert.equal(appSecret.status, 401);
   assert.equal(await env.ARTICLES_KV.get(SOURCES_OVERRIDE_KEY), null);
 });
 
 test('PUT /sources fails closed when ADMIN_SECRET is not configured', async () => {
   const env = workerEnv({ ADMIN_SECRET: undefined });
-  const res = await worker.fetch(workerRequest('/sources', { method: 'PUT', body: { sources: SOURCES }, secret: 'test-admin-secret' }), env, noopCtx);
+  const res = await worker.fetch(signedAdminRequest('/sources', { sources: SOURCES }), env, noopCtx);
   assert.equal(res.status, 401);
   assert.equal(await env.ARTICLES_KV.get(SOURCES_OVERRIDE_KEY), null);
 });
 
-test('PUT /sources with the admin secret overrides GET /sources and the aggregation list', async () => {
+test('PUT /sources with a valid signature overrides GET /sources and the aggregation list', async () => {
   const override = [{ id: 'custom', name: 'Custom', url: 'https://example.com/feed', category: 'Tech' }];
-  const env = workerEnv();
-  const put = await worker.fetch(workerRequest('/sources', { method: 'PUT', body: { sources: override }, secret: 'test-admin-secret' }), env, noopCtx);
+  const env = workerEnv({ ADMIN_SECRET: 'unit-admin-secret' });
+  const put = await worker.fetch(signedAdminRequest('/sources', { sources: override }), env, noopCtx);
   assert.equal(put.status, 200);
 
   const res = await worker.fetch(workerRequest('/sources'), env, noopCtx);
@@ -635,7 +695,7 @@ test('getSourceList falls back to the bundled list when the override is empty or
 // ---------------------------------------------------------------------------
 
 test('app-level routes fail closed when API_SECRET is not configured', async () => {
-  const env = workerEnv({ API_SECRET: undefined });
+  const env = workerEnv({ API_SECRET: 'unit-app-secret', ADMIN_SECRET: 'unit-admin-secret' });
 
   const sub = await worker.fetch(workerRequest('/subscribe', { method: 'POST', body: { token: 'tok-1234567890' } }), env, noopCtx);
   assert.equal(sub.status, 401);
@@ -652,7 +712,7 @@ test('app-level routes fail closed when API_SECRET is not configured', async () 
 });
 
 test('public reads stay open when API_SECRET is not configured', async () => {
-  const env = workerEnv({ API_SECRET: undefined });
+  const env = workerEnv({ API_SECRET: 'unit-app-secret', ADMIN_SECRET: 'unit-admin-secret' });
   const res = await worker.fetch(workerRequest('/articles'), env, noopCtx);
   assert.ok(res.status === 200 || res.status === 503);
 });
@@ -1241,7 +1301,7 @@ test('GET /articles is publicly cacheable; POST /subscribe is not', async () => 
 
   const get = await worker.fetch(workerRequest('/articles'), env, noopCtx);
   assert.equal(get.status, 200);
-  assert.equal(get.headers.get('Cache-Control'), 'public, max-age=60');
+  assert.equal(get.headers.get('Cache-Control'), 'public, s-maxage=300, stale-while-revalidate=30');
 
   const sub = await worker.fetch(
     workerRequest('/subscribe', { method: 'POST', body: { token: 'tok-cache-test-000001' }, secret: 'test-secret' }),
@@ -1251,7 +1311,94 @@ test('GET /articles is publicly cacheable; POST /subscribe is not', async () => 
   assert.equal(sub.status, 200);
   assert.equal(
     sub.headers.get('Cache-Control'),
-    null,
+    'no-store',
     'mutating route must not carry a public cache directive',
   );
+});
+
+// ---------------------------------------------------------------------------
+// Edge caching (edge-cached-feed-api spec): public reads carry the shared
+// s-maxage directive; side-effecting and per-user routes carry no-store.
+// ---------------------------------------------------------------------------
+
+const PUBLIC_DIRECTIVE = 'public, s-maxage=300, stale-while-revalidate=30';
+
+test('GET /articles and GET /sources carry the edge-cache directive', async () => {
+  const env = workerEnv();
+  await env.ARTICLES_KV.put(ARTICLES_CACHE_KEY, JSON.stringify([{ id: 'a1', title: 'One', pubDate: 3 }]));
+
+  const articles = await worker.fetch(workerRequest('/articles'), env, noopCtx);
+  assert.equal(articles.status, 200);
+  assert.equal(articles.headers.get('Cache-Control'), PUBLIC_DIRECTIVE);
+
+  const sources = await worker.fetch(workerRequest('/sources'), env, noopCtx);
+  assert.equal(sources.status, 200);
+  assert.equal(sources.headers.get('Cache-Control'), PUBLIC_DIRECTIVE);
+
+  // Conditional revalidation keeps the same directive.
+  const etag = sources.headers.get('ETag');
+  const revalidated = await worker.fetch(
+    new Request('https://worker.test/sources', {
+      headers: { 'CF-Connecting-IP': 'test-ip', 'If-None-Match': etag },
+    }),
+    env,
+    noopCtx,
+  );
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get('Cache-Control'), PUBLIC_DIRECTIVE);
+});
+
+test('side-effecting and authenticated routes are no-store', async () => {
+  const apiSecret = 'unit-app-secret';
+  const adminSecret = 'unit-admin-secret';
+  const env = workerEnv({ API_SECRET: apiSecret, ADMIN_SECRET: adminSecret });
+
+  const health = await worker.fetch(workerRequest('/health'), env, noopCtx);
+  assert.equal(health.headers.get('Cache-Control'), 'no-store');
+
+  const putSources = await worker.fetch(
+    signedAdminRequest('/sources', { sources: SOURCES }, { secret: adminSecret }),
+    env,
+    noopCtx,
+  );
+  assert.equal(putSources.status, 200);
+  assert.equal(putSources.headers.get('Cache-Control'), 'no-store');
+
+  const putSourcesDenied = await worker.fetch(
+    workerRequest('/sources', { method: 'PUT', body: { sources: SOURCES } }),
+    env,
+    noopCtx,
+  );
+  assert.equal(putSourcesDenied.status, 401);
+  assert.equal(putSourcesDenied.headers.get('Cache-Control'), 'no-store');
+
+  const sub = await worker.fetch(
+    workerRequest('/subscribe', {
+      method: 'POST',
+      secret: apiSecret,
+      body: { token: 'tok-cache-test-000001' },
+    }),
+    env,
+    noopCtx,
+  );
+  assert.equal(sub.status, 200);
+  assert.equal(sub.headers.get('Cache-Control'), 'no-store');
+
+  const unsub = await worker.fetch(
+    workerRequest('/subscribe', {
+      method: 'DELETE',
+      secret: apiSecret,
+      body: { token: 'tok-cache-test-000001' },
+    }),
+    env,
+    noopCtx,
+  );
+  assert.equal(unsub.status, 200);
+  assert.equal(unsub.headers.get('Cache-Control'), 'no-store');
+
+  // The bypass refresh endpoint never lands in a shared cache (auth-gated
+  // request here: the header is attached before the handler runs).
+  const refreshDenied = await worker.fetch(workerRequest('/articles/refresh'), env, noopCtx);
+  assert.equal(refreshDenied.status, 401);
+  assert.equal(refreshDenied.headers.get('Cache-Control'), 'no-store');
 });

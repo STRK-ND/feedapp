@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../l10n/generated/app_localizations.dart';
 import '../services/update_service.dart';
+import '../utils/app_snackbar.dart';
 
 /// Show update dialog — now drives the in-app install path, with the
 /// browser-handoff path kept as a tertiary fallback for users
@@ -163,14 +164,12 @@ class UpdateDialog extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final success = await UpdateService.openDownloadUrl(updateInfo.downloadUrl);
     if (!success && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.failedOpenVisit(updateInfo.htmlUrl)),
-          action: SnackBarAction(
-            label: l10n.openInBrowserAction,
-            onPressed: () => UpdateService.openDownloadUrl(updateInfo.htmlUrl),
-          ),
-        ),
+      showAppSnackBar(
+        context,
+        l10n.failedOpenVisit(updateInfo.htmlUrl),
+        isError: true,
+        actionLabel: l10n.openInBrowserAction,
+        onAction: () => UpdateService.openDownloadUrl(updateInfo.htmlUrl),
       );
     }
     if (context.mounted && success) Navigator.pop(context);

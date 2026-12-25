@@ -1,17 +1,132 @@
 rules_version = '2';
 
-// Curated Feeds — every document is scoped to one signed-in user.
-// Signed-out users have no Firestore access (the app is local-first and
-// works fully offline).
+// Curated Feeds — per-user data isolation and write-shape validation.
+//
+// Every document is scoped to one signed-in user: reads/writes are allowed
+// only when request.auth.uid matches the {uid} path segment. Signed-out
+// clients have no Firestore access (the app is local-first and works fully
+// offline). Only the known stores under users/{uid} are writable; anything
+// else is denied.
+//
+// KNOWN LIMITATION: `isPro` on users/{uid} is written by the client after
+// Google Play confirms the purchase. Rules cannot verify a Play receipt, so
+// a modified client could write its own isPro flag. True entitlement
+// verification needs a server-side Play Developer API check (out of scope);
+// this rule only enforces the field shape.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
 
-      // Per-user data subcollections: articles/{articleId},
-      // sync_state/main, settings/main, sources/main.
-      match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isNullableString(v) {
+      return v == null || v is string;
+    }
+
+    // users/{uid}: identity snapshot + Pro flag. setPro merges fields, so
+    // createdAt can be absent on update-only writes.
+    function validUserDoc(d) {
+      return d.keys().hasOnly([
+          'displayName', 'email', 'photoUrl', 'isPro', 'proProductId',
+          'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasAll(['updatedAt'])
+        && (!('displayName' in d) || isNullableString(d.displayName))
+        && (!('email' in d) || isNullableString(d.email))
+        && (!('photoUrl' in d) || isNullableString(d.photoUrl))
+        && (!('isPro' in d) || d.isPro is bool)
+        && (!('proProductId' in d) || isNullableString(d.proProductId))
+        && (!('createdAt' in d) || d.createdAt is int)
+        && d.updatedAt is int;
+    }
+
+    // users/{uid}/articles/{articleId}: { payload: Article JSON, updatedAt }.
+    function validArticle(d) {
+      return d.keys().hasOnly(['payload', 'updatedAt'])
+        && d.keys().hasAll(['payload', 'updatedAt'])
+        && d.updatedAt is int
+        && d.payload is map
+        && d.payload.keys().hasOnly([
+            'id', 'title', 'description', 'fullContent', 'link', 'sourceId',
+            'sourceName', 'pubDate', 'author', 'imageUrl', 'sourceCategory',
+            'sourceColor', 'sourceIcon', 'isRead', 'isSaved', 'userNote',
+            'fetchedFullContent'
+          ])
+        && d.payload.keys().hasAll(['id', 'title', 'pubDate', 'isRead', 'isSaved'])
+        && d.payload.id is string && d.payload.id.size() <= 256
+        && d.payload.title is string && d.payload.title.size() <= 1024
+        && d.payload.pubDate is int
+        && d.payload.isRead is bool
+        && d.payload.isSaved is bool
+        && (!('description' in d.payload) || isNullableString(d.payload.description))
+        && (!('fullContent' in d.payload) || isNullableString(d.payload.fullContent))
+        && (!('description' in d.payload) || d.payload.description == null
+            || d.payload.description.size() <= 20000)
+        && (!('fullContent' in d.payload) || d.payload.fullContent == null
+            || d.payload.fullContent.size() <= 100000)
+        && (!('userNote' in d.payload) || isNullableString(d.payload.userNote))
+        && (!('userNote' in d.payload) || d.payload.userNote == null
+            || d.payload.userNote.size() <= 5000);
+    }
+
+    // users/{uid}/settings/main: { values: map, updatedAt }.
+    function validSettings(d) {
+      return d.keys().hasOnly(['values', 'updatedAt'])
+        && d.keys().hasAll(['values', 'updatedAt'])
+        && d.updatedAt is int
+        && d.values is map;
+    }
+
+    // users/{uid}/sources/main: subscription ids + custom source definitions.
+    function validSources(d) {
+      return d.keys().hasOnly(['subscribedSourceIds', 'customSources', 'updatedAt'])
+        && d.keys().hasAll(['subscribedSourceIds', 'customSources', 'updatedAt'])
+        && d.updatedAt is int
+        && d.subscribedSourceIds is list
+        && d.subscribedSourceIds.size() <= 200
+        && d.customSources is list
+        && d.customSources.size() <= 50;
+    }
+
+    // users/{uid}/sync_state/main: { deletions: map }.
+    function validSyncState(d) {
+      return d.keys().hasOnly(['deletions'])
+        && d.keys().hasAll(['deletions'])
+        && d.deletions is map
+        && d.deletions.size() <= 5000;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validUserDoc(request.resource.data);
+      allow delete: if isOwner(uid);
+
+      match /articles/{articleId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validArticle(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      match /settings/{docId} {
+        allow read: if isOwner(uid) && docId == 'main';
+        allow create, update: if isOwner(uid) && docId == 'main'
+          && validSettings(request.resource.data);
+        allow delete: if isOwner(uid) && docId == 'main';
+      }
+
+      match /sources/{docId} {
+        allow read: if isOwner(uid) && docId == 'main';
+        allow create, update: if isOwner(uid) && docId == 'main'
+          && validSources(request.resource.data);
+        allow delete: if isOwner(uid) && docId == 'main';
+      }
+
+      match /sync_state/{docId} {
+        allow read: if isOwner(uid) && docId == 'main';
+        allow create, update: if isOwner(uid) && docId == 'main'
+          && validSyncState(request.resource.data);
+        allow delete: if isOwner(uid) && docId == 'main';
       }
     }
 

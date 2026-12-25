@@ -301,6 +301,28 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get mutedKeywordAddedSnack => 'Keyword muted';
+
+  @override
+  String get mutedKeywordRemovedSnack => 'Keyword unmuted';
+
+  @override
+  String get mutedKeywordEmptyError => 'Enter a keyword to mute';
+
+  @override
+  String get mutedKeywordDuplicateError => 'That keyword is already muted';
+
+  @override
+  String sourceUnsubscribedSnack(String name) {
+    return 'Unsubscribed from $name';
+  }
+
+  @override
+  String customSourceRemovedSnack(String name) {
+    return 'Removed $name';
+  }
+
+  @override
   String get dialogDone => 'Done';
 
   @override
@@ -759,6 +781,62 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deleteAccountTypePrompt => 'Type DELETE to confirm';
+
+  @override
+  String get deleteAccountMismatchError => 'The text does not match DELETE';
+
+  @override
+  String get twoFactorTitle => 'Two-factor authentication';
+
+  @override
+  String get twoFactorOn => 'On — an authenticator code is required at sign-in';
+
+  @override
+  String get twoFactorOff => 'Off';
+
+  @override
+  String get twoFactorEnableTitle => 'Enable two-factor authentication';
+
+  @override
+  String get twoFactorEnableInstructions =>
+      'Add this key to your authenticator app, then enter the 6-digit code it shows:';
+
+  @override
+  String get twoFactorCodeLabel => '6-digit code';
+
+  @override
+  String get twoFactorVerify => 'Verify';
+
+  @override
+  String get twoFactorWrongCode =>
+      'That code didn\'t work. Check your authenticator and try again.';
+
+  @override
+  String get twoFactorUnavailable =>
+      'Two-factor authentication isn\'t available for this account right now.';
+
+  @override
+  String get twoFactorEnabledSnack => 'Two-factor authentication enabled';
+
+  @override
+  String get twoFactorDisabledSnack => 'Two-factor authentication disabled';
+
+  @override
+  String get twoFactorDisableTitle => 'Disable two-factor authentication?';
+
+  @override
+  String get twoFactorDisableBody =>
+      'Sign-in will no longer ask for a code from your authenticator app.';
+
+  @override
+  String get twoFactorDisableAction => 'Disable';
+
+  @override
+  String get twoFactorSignInTitle => 'Enter your authenticator code';
+
+  @override
+  String get twoFactorSignInBody =>
+      'Enter the 6-digit code from your authenticator app to finish signing in.';
 
   @override
   String get deleteAccountConfirm => 'Delete forever';

@@ -6,6 +6,14 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import 'cloud_sync_service.dart';
 
+/// Result of starting TOTP enrollment: the authenticator secret plus the
+/// otpauth:// URI built from it.
+class TotpEnrollment {
+  final TotpSecret secret;
+  final String qrCodeUrl;
+  const TotpEnrollment({required this.secret, required this.qrCodeUrl});
+}
+
 /// Firebase Authentication wrapper — Google one-tap + email/password.
 ///
 /// The app is fully usable signed out; this only adds accounts + cloud sync.
@@ -78,6 +86,81 @@ class AuthService {
 
   Future<void> sendPasswordReset(String email) =>
       _auth.sendPasswordResetEmail(email: email);
+
+  // -------------------------------------------------------------------
+  // Two-factor authentication (TOTP authenticator app)
+  // -------------------------------------------------------------------
+
+  /// Whether the signed-in account has a second factor enrolled.
+  Future<bool> hasSecondFactor() async {
+    final user = _auth.currentUser;
+    if (user == null) return false;
+    final factors = await user.multiFactor.getEnrolledFactors();
+    return factors.isNotEmpty;
+  }
+
+  /// Start TOTP enrollment for the signed-in account. Returns the secret
+  /// the user enters into their authenticator app; enrollment only
+  /// completes once [completeTotpEnrollment] verifies a code.
+  Future<TotpEnrollment> startTotpEnrollment({String? accountName}) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw FirebaseAuthException(code: 'not-signed-in');
+    }
+    final session = await user.multiFactor.getSession();
+    final secret = await TotpMultiFactorGenerator.generateSecret(session);
+    final qrCodeUrl = await secret.generateQrCodeUrl(
+      accountName: accountName ?? user.email,
+      issuer: 'Curated Feeds',
+    );
+    return TotpEnrollment(secret: secret, qrCodeUrl: qrCodeUrl);
+  }
+
+  /// Finish TOTP enrollment with the first code from the authenticator.
+  Future<void> completeTotpEnrollment(
+    TotpSecret secret,
+    String code, {
+    String displayName = 'Authenticator app',
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw FirebaseAuthException(code: 'not-signed-in');
+    }
+    final assertion = await TotpMultiFactorGenerator.getAssertionForEnrollment(
+      secret,
+      code,
+    );
+    await user.multiFactor.enroll(assertion, displayName: displayName);
+  }
+
+  /// Remove all enrolled second factors from the signed-in account.
+  Future<void> disableSecondFactor() async {
+    final user = _auth.currentUser;
+    if (user == null) return;
+    final factors = await user.multiFactor.getEnrolledFactors();
+    for (final factor in factors) {
+      await user.multiFactor.unenroll(multiFactorInfo: factor);
+    }
+  }
+
+  /// Complete a sign-in that Firebase challenged for a second factor.
+  Future<UserCredential> resolveSecondFactor(
+    MultiFactorResolver resolver,
+    String code,
+  ) async {
+    if (resolver.hints.isEmpty) {
+      throw FirebaseAuthException(code: 'second-factor-unavailable');
+    }
+    final hint = resolver.hints.firstWhere(
+      (h) => h.factorId == 'totp',
+      orElse: () => resolver.hints.first,
+    );
+    final assertion = await TotpMultiFactorGenerator.getAssertionForSignIn(
+      hint.uid,
+      code,
+    );
+    return resolver.resolveSignIn(assertion);
+  }
 
   Future<void> signOut() async {
     if (_googleInitialized) {

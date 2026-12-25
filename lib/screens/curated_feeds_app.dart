@@ -5,6 +5,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../providers/theme_provider.dart';
@@ -12,6 +13,7 @@ import '../providers/settings_notifier.dart';
 import '../services/notification_service.dart';
 import '../services/settings_service.dart';
 import '../services/update_service.dart';
+import '../utils/app_snackbar.dart';
 import '../di/service_locator.dart';
 import '../widgets/in_app_notification_banner.dart';
 import '../widgets/curved_bottom_nav/curved_bottom_nav_bar.dart';
@@ -74,11 +76,32 @@ class CuratedFeedsApp extends StatelessWidget {
               // break the editorial layouts (spec §10). MediaQuery here is
               // the one installed by WidgetsApp, above our subtree.
               final mq = MediaQuery.of(context);
-              return MediaQuery(
-                data: mq.copyWith(
-                  textScaler: mq.textScaler.clamp(maxScaleFactor: 1.4),
+              // System chrome follows the ACTIVE theme brightness: a fixed
+              // dark-icon style made status-bar icons invisible on the
+              // dark theme. AnnotatedRegion also reacts to ThemeMode.system
+              // OS brightness changes without a manual callback.
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              final overlayStyle = SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness: isDark
+                    ? Brightness.light
+                    : Brightness.dark,
+                statusBarBrightness: isDark
+                    ? Brightness.dark
+                    : Brightness.light,
+                systemNavigationBarColor: Theme.of(context).colorScheme.surface,
+                systemNavigationBarIconBrightness: isDark
+                    ? Brightness.light
+                    : Brightness.dark,
+              );
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: overlayStyle,
+                child: MediaQuery(
+                  data: mq.copyWith(
+                    textScaler: mq.textScaler.clamp(maxScaleFactor: 1.4),
+                  ),
+                  child: InAppNotificationOverlay(child: child!),
                 ),
-                child: InAppNotificationOverlay(child: child!),
               );
             },
           );
@@ -154,12 +177,10 @@ class _MainNavigationState extends State<MainNavigation> {
   Future<void> _performAutoUpdate(UpdateInfo info) async {
     final ctx = appNavigatorKey.currentContext;
     if (ctx == null) return;
-    final messenger = ScaffoldMessenger.maybeOf(ctx);
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text('Downloading update v${info.version}…'),
-        duration: const Duration(seconds: 4),
-      ),
+    showAppSnackBar(
+      ctx,
+      'Downloading update v${info.version}…',
+      duration: const Duration(seconds: 4),
     );
     try {
       final handle = await UpdateService.downloadApk(
@@ -169,22 +190,21 @@ class _MainNavigationState extends State<MainNavigation> {
       );
       if (!ctx.mounted) return;
       final launched = await UpdateService.triggerInstall(handle: handle);
+      if (!ctx.mounted) return;
       if (launched) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text('Installing ${info.version}…')),
-        );
+        showAppSnackBar(ctx, 'Installing ${info.version}…');
       } else {
         await UpdateService.openDownloadUrl(info.downloadUrl);
-        messenger?.showSnackBar(
-          const SnackBar(content: Text('Opened in browser instead.')),
-        );
+        if (ctx.mounted) showAppSnackBar(ctx, 'Opened in browser instead.');
       }
     } catch (e) {
-      messenger?.showSnackBar(
-        const SnackBar(
-          content: Text("Couldn't auto-update. Tap the update banner."),
-        ),
-      );
+      if (ctx.mounted) {
+        showAppSnackBar(
+          ctx,
+          "Couldn't auto-update. Tap the update banner.",
+          isError: true,
+        );
+      }
       debugPrint('[MainNavigation] auto-update threw: $e');
     }
   }

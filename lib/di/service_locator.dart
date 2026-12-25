@@ -13,6 +13,7 @@ import '../services/cache_manager.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/settings_service.dart';
 import '../services/rss_feed_service.dart';
+import '../services/summarize_service.dart';
 import '../services/article_content_service.dart';
 import '../services/worker_feed_service.dart';
 import '../services/client_feed_service.dart';
@@ -67,7 +68,12 @@ Future<void> setupServiceLocator() async {
   getIt.registerLazySingleton<AppCacheManager>(() => AppCacheManager());
   getIt.registerLazySingleton<ApkCacheManager>(() => ApkCacheManager());
 
-  getIt.registerLazySingleton<RssFeedService>(() => RssFeedService());
+  getIt.registerLazySingleton<RssFeedService>(
+    () => RssFeedService(httpClient: getIt<http.Client>()),
+  );
+  getIt.registerLazySingleton<SummarizeService>(
+    () => SummarizeService(httpClient: getIt<http.Client>()),
+  );
   getIt.registerLazySingleton<ArticleContentService>(
     () => ArticleContentService(httpClient: getIt<http.Client>()),
   );

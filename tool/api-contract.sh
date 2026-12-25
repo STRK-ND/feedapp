@@ -72,7 +72,19 @@ for _ in $(seq 1 50); do
 done
 
 API="x-api-secret: local-api-secret"
-ADMIN="x-api-secret: local-admin-secret"
+ADMIN_SECRET="${CURATED_FEEDS_ADMIN_SECRET:-local-admin-secret}"
+SIG=()
+# admin_sign <METHOD> <path> <body> — fills $SIG with the timestamp + HMAC
+# headers workers/feed-worker.js verifyAdminSignature expects:
+#   hex HMAC-SHA256(ADMIN_SECRET, METHOD\nPATH\nTIMESTAMP\nsha256hex(body))
+admin_sign() {
+  local method="$1" path="$2" body="$3" ts body_hash canonical sig
+  ts="$(date +%s)"
+  body_hash="$(printf '%s' "$body" | openssl dgst -sha256 -hex | sed 's/^.* //')"
+  canonical="$(printf '%s\n%s\n%s\n%s' "$method" "$path" "$ts" "$body_hash")"
+  sig="$(printf '%s' "$canonical" | openssl dgst -sha256 -hmac "${ADMIN_SECRET}" -hex | sed 's/^.* //')"
+  SIG=(-H "x-timestamp: ${ts}" -H "x-signature: ${sig}")
+}
 JSON="content-type: application/json"
 
 echo "== routing and public reads =="
@@ -116,10 +128,14 @@ check POST /subscribe 400 --header "$API" --header "$JSON" --data-binary '{}'
 # The app secret must not reach admin authority: PUT /sources stays locked.
 check PUT /sources 401 --header "$API" --header "$JSON" --data-binary '{"sources":[]}'
 
-echo "== admin authority (x-api-secret = ADMIN_SECRET) =="
+echo "== admin authority (signed requests with ADMIN_SECRET) =="
 # An empty list is refused: the worker requires 1..50 sources.
-check PUT /sources 400 --header "$ADMIN" --header "$JSON" --data-binary '{"sources":[]}'
-check PUT /sources 200 --header "$ADMIN" --header "$JSON" --data-binary '{"sources":[{"id":"verge","name":"The Verge","url":"https://www.theverge.com/rss/index.xml","category":"Tech"}]}'
+BODY_EMPTY='{"sources":[]}'
+admin_sign PUT /sources "$BODY_EMPTY"
+check PUT /sources 400 "${SIG[@]}" --header "$JSON" --data-binary "$BODY_EMPTY"
+BODY_ONE='{"sources":[{"id":"verge","name":"The Verge","url":"https://www.theverge.com/rss/index.xml","category":"Tech"}]}'
+admin_sign PUT /sources "$BODY_ONE"
+check PUT /sources 200 "${SIG[@]}" --header "$JSON" --data-binary "$BODY_ONE"
 holds GET /sources 'b.sources.length === 1 && b.sources[0].name === "The Verge"'
 
 echo

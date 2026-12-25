@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../di/service_locator.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../services/auth_service.dart';
+import '../utils/app_snackbar.dart';
 import '../utils/design_tokens.dart';
 import '../widgets/app_logo.dart';
 
@@ -50,6 +51,82 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
+  /// Second-factor challenge shown after a correct password / Google
+  /// sign-in when the account has TOTP two-factor enabled. Returns true
+  /// when the code resolved the sign-in.
+  Future<bool> _resolveSecondFactor(MultiFactorResolver resolver) async {
+    final l10n = AppLocalizations.of(context);
+    final controller = TextEditingController();
+    String? errorText;
+    var busy = false;
+    final verified = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> submit() async {
+            final code = controller.text.replaceAll(RegExp(r'\D'), '');
+            if (code.length != 6) {
+              setDialogState(() => errorText = l10n.twoFactorWrongCode);
+              return;
+            }
+            setDialogState(() {
+              busy = true;
+              errorText = null;
+            });
+            try {
+              await _auth.resolveSecondFactor(resolver, code);
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            } catch (_) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                busy = false;
+                errorText = l10n.twoFactorWrongCode;
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: Text(l10n.twoFactorSignInTitle),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.twoFactorSignInBody),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  decoration: InputDecoration(
+                    labelText: l10n.twoFactorCodeLabel,
+                    errorText: errorText,
+                  ),
+                  onSubmitted: (_) {
+                    if (!busy) submit();
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.pop(ctx, false),
+                child: Text(l10n.dialogCancel),
+              ),
+              FilledButton(
+                onPressed: busy ? null : submit,
+                child: Text(l10n.twoFactorVerify),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
+    return verified == true;
+  }
+
   Future<void> _signInGoogle() async {
     setState(() => _errorCode = null);
     _setBusy(true);
@@ -57,6 +134,15 @@ class _LoginScreenState extends State<LoginScreen> {
       final user = await _auth.signInWithGoogle();
       if (!mounted) return;
       if (user != null) Navigator.of(context).pop();
+    } on FirebaseAuthMultiFactorException catch (e) {
+      _setBusy(false);
+      final ok = await _resolveSecondFactor(e.resolver);
+      if (!mounted) return;
+      if (ok) {
+        Navigator.of(context).pop();
+      } else {
+        await _auth.signOut();
+      }
     } catch (e) {
       _fail(e);
     } finally {
@@ -76,6 +162,15 @@ class _LoginScreenState extends State<LoginScreen> {
           : await _auth.signInWithEmail(email, password);
       if (!mounted) return;
       if (user != null) Navigator.of(context).pop();
+    } on FirebaseAuthMultiFactorException catch (e) {
+      _setBusy(false);
+      final ok = await _resolveSecondFactor(e.resolver);
+      if (!mounted) return;
+      if (ok) {
+        Navigator.of(context).pop();
+      } else {
+        await _auth.signOut();
+      }
     } catch (e) {
       _fail(e);
     } finally {
@@ -113,9 +208,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       await _auth.sendPasswordReset(controller.text.trim());
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).resetPasswordSent)),
-      );
+      showAppSnackBar(context, AppLocalizations.of(context).resetPasswordSent);
     } catch (e) {
       _fail(e);
     } finally {

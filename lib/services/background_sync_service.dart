@@ -24,6 +24,8 @@ import 'package:workmanager/workmanager.dart';
 
 import '../di/service_locator.dart';
 import '../utils/error_handler.dart';
+import 'new_article_announcer.dart';
+import 'notification_service.dart';
 import 'settings_service.dart';
 import 'storage_service.dart';
 import '../repositories/article_repository.dart';
@@ -31,8 +33,61 @@ import '../repositories/article_repository.dart';
 /// Unique name for the periodic work — one instance app-wide.
 const String kBackgroundSyncUniqueName = 'curatedfeeds.backgroundSync';
 
+/// Background pass for the 30-minute new-articles reminder: refresh the
+/// feed, then post a local notification when articles newer than the
+/// stored watermark exist. Respects the notification settings; never
+/// throws to WorkManager (a missed reminder is not worth a retry storm).
+Future<int> runNewArticlesCheck({
+  ArticleRepository? repository,
+  SettingsService? settings,
+}) async {
+  if (!getIt.isRegistered<SettingsService>()) {
+    await setupServiceLocator();
+  }
+  final settingsService = settings ?? getIt<SettingsService>();
+  if (!await settingsService.getNotificationsEnabled()) return 0;
+  if (!await settingsService.getNewArticleNotifications()) return 0;
+
+  final repo = repository ?? getIt<ArticleRepository>();
+  await repo.fetchNewArticles();
+  final fresh = await NewArticleAnnouncer.collectNew(repo);
+  if (fresh.isEmpty) return 0;
+  await NotificationService().announceNewArticles(fresh.length);
+  return fresh.length;
+}
+
+/// Schedule the periodic 30-minute new-articles reminder. Called on every
+/// launch; cancel+register replaces any existing job so the interval is
+/// always 30 minutes.
+Future<void> scheduleNewArticlesNotification() async {
+  try {
+    if (!Platform.isAndroid) return;
+    await Workmanager().cancelByUniqueName(kNewArticlesUniqueName);
+    await Workmanager().registerPeriodicTask(
+      kNewArticlesUniqueName,
+      kNewArticlesTaskName,
+      frequency: NewArticleAnnouncer.interval,
+      constraints: backgroundSyncConstraints(),
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 5),
+    );
+  } catch (e) {
+    unawaited(
+      ErrorHandler.logError(
+        'scheduleNewArticlesNotification skipped',
+        error: e,
+      ),
+    );
+  }
+}
+
 /// Task name passed to [callbackDispatcher] by WorkManager.
 const String kBackgroundSyncTaskName = 'backgroundSync';
+
+/// Unique name and task name for the 30-minute new-articles reminder.
+const String kNewArticlesUniqueName = 'curatedfeeds.newArticlesNotify';
+const String kNewArticlesTaskName = 'newArticlesNotify';
 
 /// WorkManager enforces a 15-minute minimum for periodic work; a user
 /// interval below that still schedules at 15 minutes.
@@ -44,6 +99,15 @@ Duration _clampFrequency(int refreshIntervalMinutes) {
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
+    if (task == kNewArticlesTaskName) {
+      try {
+        await runNewArticlesCheck();
+        return true;
+      } catch (e) {
+        debugPrint('[BackgroundSync] new-articles check failed: $e');
+        return true;
+      }
+    }
     if (task != kBackgroundSyncTaskName) return true;
     try {
       await runBackgroundSync();

@@ -52,12 +52,27 @@ class NotificationService {
   /// handler. ponytail: skip onTokenRefresh listener — re-POST on
   /// initialize() covers rotation idempotently; add when a stale-token
   /// report actually lands.
+  /// Injected client wins (tests); otherwise reuse the DI-registered shared
+  /// client so calls ride its one keep-alive connection pool; only a bare
+  /// unit-test call with no DI gets a throwaway client, reported through
+  /// [onOwned] so the caller closes it.
+  static http.Client _resolveClient(
+    http.Client? injected,
+    void Function(http.Client) onOwned,
+  ) {
+    if (injected != null) return injected;
+    if (getIt.isRegistered<http.Client>()) return getIt<http.Client>();
+    final created = http.Client();
+    onOwned(created);
+    return created;
+  }
+
   static Future<void> enablePushNotifications({
     String? fcmToken,
     http.Client? httpClient,
   }) async {
-    final ownsClient = httpClient == null;
-    final client = httpClient ?? http.Client();
+    http.Client? ownedClient;
+    final client = _resolveClient(httpClient, (c) => ownedClient = c);
     try {
       final token = fcmToken ?? NotificationService()._fcmToken;
       if (token == null) {
@@ -113,9 +128,9 @@ class NotificationService {
         );
       }
     } finally {
-      // Per-call client: close it (and its connection pool) unless a test
-      // injected its own, which the caller owns (data-layer L7).
-      if (ownsClient) client.close();
+      // Only close a throwaway client we created ourselves — the injected
+      // and DI-shared clients are owned by their creators.
+      ownedClient?.close();
     }
   }
 
@@ -124,8 +139,8 @@ class NotificationService {
     String? fcmToken,
     http.Client? httpClient,
   }) async {
-    final ownsClient = httpClient == null;
-    final client = httpClient ?? http.Client();
+    http.Client? ownedClient;
+    final client = _resolveClient(httpClient, (c) => ownedClient = c);
     try {
       final token = fcmToken ?? NotificationService()._fcmToken;
       if (token == null) return; // nothing to disable
@@ -139,7 +154,7 @@ class NotificationService {
           )
           .timeout(const Duration(seconds: AppConfig.workerTimeoutSeconds));
     } finally {
-      if (ownsClient) client.close();
+      ownedClient?.close();
     }
   }
 
@@ -367,6 +382,45 @@ class NotificationService {
   /// the same id means a newer version supersedes the older one
   /// instead of stacking two banners.
   static const int _kOtaNotificationId = 8001;
+
+  /// Stable ID for the periodic "new articles" reminder so repeated
+  /// announcements replace each other instead of stacking.
+  static const int _kNewArticlesNotificationId = 8002;
+
+  /// Local notification announcing that new articles arrived (the
+  /// 30-minute reminder). Safe to call from the headless background
+  /// isolate: when local notifications have not been initialized in this
+  /// isolate yet, initialize them here first.
+  Future<void> announceNewArticles(int count) async {
+    if (count <= 0) return;
+    final settingsService = getIt<SettingsService>();
+    if (!await settingsService.getNotificationsEnabled()) return;
+    if (!await settingsService.getNewArticleNotifications()) return;
+    if (!_isInitialized) {
+      await _initLocalNotifications();
+    }
+    final android = AndroidNotificationDetails(
+      'new_articles',
+      'New articles',
+      channelDescription: 'Reminders when new articles arrive in your feed.',
+      icon: _notificationIcon,
+      importance: Importance.defaultImportance,
+      priority: Priority.defaultPriority,
+    );
+    const ios = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    await _localNotifications.show(
+      id: _kNewArticlesNotificationId,
+      title: 'New articles',
+      body: count == 1
+          ? '1 new article is ready to read'
+          : '$count new articles are ready to read',
+      notificationDetails: NotificationDetails(android: android, iOS: ios),
+    );
+  }
 
   /// Small-icon drawable for every Android notification this service posts.
   ///

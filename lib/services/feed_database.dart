@@ -72,7 +72,7 @@ class FeedDatabase {
         : '${await getDatabasesPath()}/';
     final opened = await openDatabase(
       '$dirPath$path',
-      version: 4,
+      version: 5,
       onCreate: (db, version) => _createTables(db),
       onUpgrade: migrate,
     );
@@ -112,6 +112,21 @@ class FeedDatabase {
         created_at INTEGER NOT NULL
       )
     ''');
+    await _createIndexes(db);
+  }
+
+  /// Indexes backing the hot-path ordered reads: feed loads sort by
+  /// (pub_date DESC, id ASC) and the saved list by manual position. Without
+  /// them every load is a full table scan + temporary sort.
+  static Future<void> _createIndexes(Database db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_articles_pub_date_id '
+      'ON $_articlesTable (pub_date DESC, id ASC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_saved_position '
+      'ON $_savedTable (position ASC)',
+    );
   }
 
   /// FTS5 virtual tables over the searchable body text (title +
@@ -181,6 +196,9 @@ class FeedDatabase {
   /// v2 → v3: creates the FTS5 body-search tables and backfills them from
   /// the existing payloads (one-time decode cost on the first launch after
   /// upgrade; steady-state indexing happens in the write methods).
+  ///
+  /// v4 → v5: creates the ordering indexes for the feed and saved-list
+  /// queries (idempotent `IF NOT EXISTS`, additive only).
   @visibleForTesting
   static Future<void> migrate(
     Database db,
@@ -207,6 +225,9 @@ class FeedDatabase {
           created_at INTEGER NOT NULL
         )
       ''');
+    }
+    if (oldVersion < 5) {
+      await _createIndexes(db);
     }
   }
 

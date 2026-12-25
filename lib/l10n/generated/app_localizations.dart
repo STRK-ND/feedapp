@@ -575,6 +575,42 @@ abstract class AppLocalizations {
   /// **'You can mute up to {count} keywords'**
   String mutedKeywordsCapSnack(int count);
 
+  /// No description provided for @mutedKeywordAddedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyword muted'**
+  String get mutedKeywordAddedSnack;
+
+  /// No description provided for @mutedKeywordRemovedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyword unmuted'**
+  String get mutedKeywordRemovedSnack;
+
+  /// No description provided for @mutedKeywordEmptyError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a keyword to mute'**
+  String get mutedKeywordEmptyError;
+
+  /// No description provided for @mutedKeywordDuplicateError.
+  ///
+  /// In en, this message translates to:
+  /// **'That keyword is already muted'**
+  String get mutedKeywordDuplicateError;
+
+  /// No description provided for @sourceUnsubscribedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsubscribed from {name}'**
+  String sourceUnsubscribedSnack(String name);
+
+  /// No description provided for @customSourceRemovedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed {name}'**
+  String customSourceRemovedSnack(String name);
+
   /// No description provided for @dialogDone.
   ///
   /// In en, this message translates to:
@@ -1420,6 +1456,108 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Type DELETE to confirm'**
   String get deleteAccountTypePrompt;
+
+  /// No description provided for @deleteAccountMismatchError.
+  ///
+  /// In en, this message translates to:
+  /// **'The text does not match DELETE'**
+  String get deleteAccountMismatchError;
+
+  /// No description provided for @twoFactorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-factor authentication'**
+  String get twoFactorTitle;
+
+  /// No description provided for @twoFactorOn.
+  ///
+  /// In en, this message translates to:
+  /// **'On — an authenticator code is required at sign-in'**
+  String get twoFactorOn;
+
+  /// No description provided for @twoFactorOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get twoFactorOff;
+
+  /// No description provided for @twoFactorEnableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable two-factor authentication'**
+  String get twoFactorEnableTitle;
+
+  /// No description provided for @twoFactorEnableInstructions.
+  ///
+  /// In en, this message translates to:
+  /// **'Add this key to your authenticator app, then enter the 6-digit code it shows:'**
+  String get twoFactorEnableInstructions;
+
+  /// No description provided for @twoFactorCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'6-digit code'**
+  String get twoFactorCodeLabel;
+
+  /// No description provided for @twoFactorVerify.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify'**
+  String get twoFactorVerify;
+
+  /// No description provided for @twoFactorWrongCode.
+  ///
+  /// In en, this message translates to:
+  /// **'That code didn\'t work. Check your authenticator and try again.'**
+  String get twoFactorWrongCode;
+
+  /// No description provided for @twoFactorUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-factor authentication isn\'t available for this account right now.'**
+  String get twoFactorUnavailable;
+
+  /// No description provided for @twoFactorEnabledSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-factor authentication enabled'**
+  String get twoFactorEnabledSnack;
+
+  /// No description provided for @twoFactorDisabledSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-factor authentication disabled'**
+  String get twoFactorDisabledSnack;
+
+  /// No description provided for @twoFactorDisableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable two-factor authentication?'**
+  String get twoFactorDisableTitle;
+
+  /// No description provided for @twoFactorDisableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in will no longer ask for a code from your authenticator app.'**
+  String get twoFactorDisableBody;
+
+  /// No description provided for @twoFactorDisableAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable'**
+  String get twoFactorDisableAction;
+
+  /// No description provided for @twoFactorSignInTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your authenticator code'**
+  String get twoFactorSignInTitle;
+
+  /// No description provided for @twoFactorSignInBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the 6-digit code from your authenticator app to finish signing in.'**
+  String get twoFactorSignInBody;
 
   /// No description provided for @deleteAccountConfirm.
   ///

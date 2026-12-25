@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../models/article.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../services/cache_manager.dart';
+import '../utils/app_snackbar.dart';
 import '../utils/article_view.dart';
 import '../services/rss_feed_service.dart';
 import '../services/article_content_service.dart';
@@ -375,9 +376,7 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
       // onClose path re-saves for feed-tab entries anyway.
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(_l10n.noteSavedSnack)));
+    showAppSnackBar(context, _l10n.noteSavedSnack);
   }
 
   Future<void> _persistTheme(ReaderTheme t) async {
@@ -390,11 +389,10 @@ class _ExpandedArticleCardState extends State<ExpandedArticleCard> {
         AnalyticsService.logPaywallShown(trigger: 'theme_lock', savedCount: 0),
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).proThemeLocked(t.label)),
-          duration: const Duration(seconds: 2),
-        ),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context).proThemeLocked(t.label),
+        duration: const Duration(seconds: 2),
       );
       await Navigator.of(context).push(
         MaterialPageRoute<void>(

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../di/service_locator.dart';
 import '../providers/version_provider.dart';
 import '../utils/constants.dart';
 import '../utils/error_handler.dart';
@@ -46,6 +47,21 @@ class UpdateService {
   static const String _lastCheckedKey = 'last_update_check';
   static const String _ignoredVersionKey = 'ignored_update_version';
 
+  /// Injected client wins (tests); otherwise reuse the DI-registered shared
+  /// client so requests ride its one keep-alive pool; only a bare unit-test
+  /// call with no DI gets a throwaway client, reported via [onOwned] so the
+  /// caller closes it.
+  static http.Client _resolveHttpClient(
+    http.Client? injected,
+    void Function(http.Client) onOwned,
+  ) {
+    if (injected != null) return injected;
+    if (getIt.isRegistered<http.Client>()) return getIt<http.Client>();
+    final created = http.Client();
+    onOwned(created);
+    return created;
+  }
+
   /// Check for updates (throttle to at most once per hour).
   /// Behavior unchanged from before the OTA pass.
   /// `client` is optional and injectable so tests can mock the
@@ -67,8 +83,10 @@ class UpdateService {
         return null;
       }
 
-      final response = await (client ?? (ownedClient = http.Client()))
-          .get(
+      final response = await _resolveHttpClient(
+        client,
+        (c) => ownedClient = c,
+      ).get(
             Uri.parse(githubApiUrl),
             headers: {'Accept': 'application/vnd.github.v3+json'},
           )
@@ -207,8 +225,10 @@ class UpdateService {
   }) async {
     http.Client? ownedClient;
     try {
-      final response = await (client ?? (ownedClient = http.Client()))
-          .get(Uri.parse(checksumUrl))
+      final response = await _resolveHttpClient(
+        client,
+        (c) => ownedClient = c,
+      ).get(Uri.parse(checksumUrl))
           .timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return null;
       // Format: one "<sha256>  <filename>" pair per line (sha256sum output).
@@ -297,7 +317,8 @@ class UpdateService {
     http.Client? client,
     void Function(double? progress)? onProgress,
   }) async {
-    final owned = client ?? http.Client();
+    http.Client? ownedClient;
+    final owned = _resolveHttpClient(client, (c) => ownedClient = c);
     File? file;
     try {
       // Resolve the expected digest BEFORE spending the download: a release
@@ -417,7 +438,7 @@ class UpdateService {
           await file.delete();
         } catch (_) {}
       }
-      if (client == null) owned.close();
+      ownedClient?.close();
     }
   }
 

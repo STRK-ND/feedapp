@@ -137,6 +137,8 @@ class _SplashScreenState extends State<SplashScreen>
 
       // Mirror autoRefresh into an OS-level periodic job (Android).
       unawaited(scheduleBackgroundSync(settingsService));
+      // Schedule the 30-minute new-articles reminder (Android).
+      unawaited(scheduleNewArticlesNotification());
     } catch (e) {
       debugPrint('[Splash] Initialization error: $e');
       // Continue to main screen even if init fails — app can still work with cache
