@@ -48,7 +48,7 @@ dependencies:
   # UI & Navigation
   url_launcher: ^6.2.0
   share_plus: ^13.2.0
-  google_fonts: ^8.0.1
+  google_fonts: ^9.0.0
 
   # Connectivity & System
   connectivity_plus: ^7.0.0
