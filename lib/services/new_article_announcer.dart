@@ -29,7 +29,8 @@ class NewArticleAnnouncer {
   static Future<List<Article>> collectNew(ArticleRepository repository) async {
     final prefs = await SharedPreferences.getInstance();
     final cached = repository.cachedArticles;
-    final articles = cached ??
+    final articles =
+        cached ??
         (await repository.fetchAllArticles()).data ??
         const <Article>[];
     if (articles.isEmpty) return const [];

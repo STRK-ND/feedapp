@@ -626,7 +626,10 @@ extension _FeedActions on _RssFeedScreenState {
     final result = await _articleRepository.markAllAsRead();
     if (!mounted) return;
     if (result.isFailure) {
-      _showSnackBar(result.error ?? _l10n.markAllReadFailedSnack, isError: true);
+      _showSnackBar(
+        result.error ?? _l10n.markAllReadFailedSnack,
+        isError: true,
+      );
       return;
     }
 

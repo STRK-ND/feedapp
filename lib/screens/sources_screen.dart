@@ -599,7 +599,11 @@ class _SourcesScreenState extends State<SourcesScreen> {
 
       if (toSubscribe.isEmpty) {
         if (!mounted) return;
-        showAppSnackBar(context, l10n.opmlNoMatches(entries.length), isError: true);
+        showAppSnackBar(
+          context,
+          l10n.opmlNoMatches(entries.length),
+          isError: true,
+        );
         return;
       }
 
@@ -677,4 +681,3 @@ class _SourcesScreenState extends State<SourcesScreen> {
 }
 
 /// Tappable "add a custom feed" row shown above the DISCOVER groups.
-

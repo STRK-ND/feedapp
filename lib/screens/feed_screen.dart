@@ -143,7 +143,6 @@ class _RssFeedScreenState extends State<RssFeedScreen>
     }
   }
 
-
   @override
   void initState() {
     super.initState();
@@ -205,7 +204,6 @@ class _RssFeedScreenState extends State<RssFeedScreen>
     }
   }
 
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -235,13 +233,11 @@ class _RssFeedScreenState extends State<RssFeedScreen>
   // getIt), so attach the mirror listener on first dependency resolution.
   bool _muteListenerAttached = false;
 
-
   /// Schedule a single auto-refresh timer; used both at startup and on
   /// resume. We don't use `Timer.periodic` directly because the Dart
   /// isolate still has to drain the timer queue on resume — pausing
   /// the schedule lets us avoid spurious refreshes the moment the
   /// user comes back.
-
 
   @override
   void dispose() {
@@ -256,11 +252,9 @@ class _RssFeedScreenState extends State<RssFeedScreen>
     super.dispose();
   }
 
-
   /// Load the local feed. [forceRefresh] revalidates the repository's
   /// process snapshot against storage — the cloud-sync restore path uses
   /// it, because that path writes storage underneath the cache.
-
 
   // R-1: the cap-hit SnackBar names Pro but routes nowhere — the moment a
   // user has demonstrated intent to pay was the moment the app did not
@@ -268,13 +262,11 @@ class _RssFeedScreenState extends State<RssFeedScreen>
   // throttle above is retained, or rapid swiping would push a screen per
   // gesture).
 
-
   /// Full-text search over article bodies (FTS5). Runs on the debounced
   /// query for the feed tab. Free users get the match count only — the
   /// results are Pro (see the locked teaser in _buildEmptyState); Pro
   /// users get the hits merged underneath the title hits. Null hits mean
   /// the device's SQLite lacks FTS5 and the feature is silently off.
-
 
   @override
   Widget build(BuildContext context) {

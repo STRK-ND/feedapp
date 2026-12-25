@@ -130,7 +130,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _checkForUpdates() async {
-    showAppSnackBar(context, '${_l10n.checkForUpdates}…', duration: const Duration(seconds: 1));
+    showAppSnackBar(
+      context,
+      '${_l10n.checkForUpdates}…',
+      duration: const Duration(seconds: 1),
+    );
     try {
       final updateInfo = await UpdateService.checkForUpdates(forceCheck: true);
       if (!mounted) return;
@@ -1292,8 +1296,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 /// open reader surface updates immediately. Returns `true` to the
 /// caller so the parent can re-render its summary rows.
 
-
 /// Account section — sign-in entry point when signed out; avatar, name,
 /// email and sign-out when signed in. Listens to authStateChanges so it
 /// updates the moment sign-in/out completes anywhere in the app.
-

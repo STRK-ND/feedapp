@@ -83,10 +83,8 @@ class UpdateService {
         return null;
       }
 
-      final response = await _resolveHttpClient(
-        client,
-        (c) => ownedClient = c,
-      ).get(
+      final response = await _resolveHttpClient(client, (c) => ownedClient = c)
+          .get(
             Uri.parse(githubApiUrl),
             headers: {'Accept': 'application/vnd.github.v3+json'},
           )
@@ -228,8 +226,7 @@ class UpdateService {
       final response = await _resolveHttpClient(
         client,
         (c) => ownedClient = c,
-      ).get(Uri.parse(checksumUrl))
-          .timeout(const Duration(seconds: 10));
+      ).get(Uri.parse(checksumUrl)).timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return null;
       // Format: one "<sha256>  <filename>" pair per line (sha256sum output).
       // Filenames may contain spaces (e.g. "Curated Feeds v1.0.0.apk"), so
